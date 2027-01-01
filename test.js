@@ -20,7 +20,7 @@ const helpers = p => {
 async function newerGames(ctx, url, errors) {
   const p = await ctx.newPage(); p.setDefaultTimeout(6000); p.on('pageerror', e => errors.push(e.message)); p.on('console', m => m.type() === 'error' && errors.push(m.text()));
   await p.goto(url); const { box, tap, card, title, closed, totals, shot, page } = helpers(p);
-  const begin = async (game, names) => { await p.evaluate(([game, names]) => change(s => { s.players = names.map(name => ({ id: name, name })); s.games.push({ id: game, game, startedAt: 1, players: names, ...GAMES[game].start(names) }); }), [game, names]); await p.evaluate(id => goTo('Scores', id), game); };
+  const begin = async (game, names) => { await p.evaluate(([game, names]) => change(s => { s.players = ['Ann', 'Bo', 'Cy'].map(name => ({ id: name, name })); s.games.push({ id: game, game, startedAt: 1, players: names, ...GAMES[game].start(names, GAMES[game].option?.first) }); }), [game, names]); await p.evaluate(id => goTo('Scores', id), game); };
   const wins = name => p.locator('.panel').filter({ hasText: `Total wins: ${name}` }).locator('tbody tr').allInnerTexts().then(r => r.map(t => t.replace(/\s+/g, ' ')));
   const type = async n => { await box().getByLabel('Or type the total').fill(String(n)); await tap('Save', box()); await closed(); };
   const check = g => p.evaluate(g => GAMES[g.game].valid(g), g), saved = id => p.evaluate(id => S.games.find(g => g.id === id), id);
@@ -43,6 +43,12 @@ async function newerGames(ctx, url, errors) {
   await tap('Score Ann'); await tap('Farkle: 0', box()); await closed(); await p.getByText('Cy won with 10,100 points').waitFor();
   await page('Scores'); assert.deepEqual(await wins('Farkle'), ['Cy 1 1', 'Ann 0 1', 'Bo 0 1']);
   const turns = await saved('farkle'); assert(await check(turns)); for (const bad of [[3, 50], [0, 75], [0, -50], [0]]) assert(!await check({ ...turns, moves: [bad] }), `Farkle took ${bad}`);
+
+  assert(await check({ ...turns, ones: undefined })); assert(!await check({ ...turns, ones: 5 })); // version 15 games have no choice saved
+  // Three 1s can be 1,000, and the next game remembers it
+  await tap('New Farkle game'); const ones = box().getByLabel('Three 1s are worth'); assert.equal(await ones.inputValue(), '300'); await ones.selectOption('1000'); await shot('farkle-start'); await tap('Start', box()); await closed();
+  await tap('Add turn for Ann'); await tap('Add one Three 1s', box()); await tap('Add one Single 5', box()); await box().getByText('= 1050').waitFor(); await tap('Save', box()); await closed(); assert.deepEqual(await scores(), ['1,050 ★', '0', '0']);
+  await page('Scores'); await tap('New Farkle game'); assert.equal(await ones.inputValue(), '1000'); await tap('Cancel', box()); await closed();
 
   // Phase 10: the phase has to be answered, going out finishes it, and rounds are added as needed
   await begin('phase-10', ['Ann', 'Bo']); await p.getByText('2 sets of 3').first().waitFor();

@@ -1,4 +1,4 @@
-const VERSION = 15; // same number as in sw.js
+const VERSION = 16; // same number as in sw.js
 const KEY = 'game-scores';
 
 // ---------- Five Crowns rules ----------
@@ -42,6 +42,8 @@ function growRounds(g) {
 const FARKLE_GOAL = 10000;
 const FARKLE_DICE = [['Single 1', 100], ['Single 5', 50], ['Three 1s', 300], ['Three 2s', 200], ['Three 3s', 300], ['Three 4s', 400], ['Three 5s', 500], ['Three 6s', 600],
   ['4 of a kind', 1000], ['5 of a kind', 2000], ['6 of a kind', 3000], ['1 to 6', 1500], ['3 pairs', 1500], ['4 of a kind + a pair', 1500], ['Two triplets', 2500]];
+const THREE_ONES = 2, ONES = [300, 1000], onesOf = g => g.ones ?? 300; // games started in version 15 had no choice
+const diceWorth = (g, d) => d === THREE_ONES ? onesOf(g) : FARKLE_DICE[d][1];
 const farkleTotal = (g, p) => g.moves.reduce((t, [who, n]) => t + (who === p ? n : 0), 0);
 // The turn that first reached the goal, or -1.
 function goalTurn(g) {
@@ -205,7 +207,7 @@ const RULES = {
     ],
     'What scores': [
       'Each 1 is 100. Each 5 is 50.',
-      'Three 1s are 300, three 2s 200, three 3s 300, three 4s 400, three 5s 500 and three 6s 600.',
+      'Three 1s are 300 or 1,000, depending on your set. You choose when you start a game. Three 2s are 200, three 3s 300, three 4s 400, three 5s 500 and three 6s 600.',
       'Four of a kind is 1,000, five of a kind 2,000 and six of a kind 3,000.',
       '1 to 6 in a row is 1,500. Three pairs are 1,500. Four of a kind with a pair is 1,500. Two sets of three are 2,500.',
     ],
@@ -335,9 +337,10 @@ const GAMES = {
   },
   'farkle': {
     name: 'Farkle', max: 8, best: Math.max, score: farkleTotal, page: farklePage,
-    start: () => ({ moves: [] }),
+    option: { label: 'Three 1s are worth', choices: ONES.map(n => [n, n.toLocaleString()]), first: 300, of: onesOf },
+    start: (players, ones) => ({ moves: [], ones: Number(ones) }),
     done: g => g.players.every((_, p) => hadLastTurn(g, p)), status: () => `First to ${FARKLE_GOAL.toLocaleString()}`,
-    valid: g => Array.isArray(g.moves) && g.moves.every(m => Array.isArray(m) && m.length === 2 && whole(m[0]) && m[0] < g.players.length && whole(m[1]) && m[1] % 50 === 0),
+    valid: g => ONES.includes(onesOf(g)) && Array.isArray(g.moves) && g.moves.every(m => Array.isArray(m) && m.length === 2 && whole(m[0]) && m[0] < g.players.length && whole(m[1]) && m[1] % 50 === 0),
   },
   'phase-10': {
     name: 'Phase 10', max: 6, best: Math.max, rank: (g, p) => phasesDone(g, p) * 1e6 - total(g, p), score: total, page: roundsPage,
@@ -689,9 +692,9 @@ function roundsPage(g) {
 function scoreTurn(id, p, i) {
   const g = gameIn(S, id), name = nameOf(g.players[p]);
   const save = n => change(s => { const x = gameIn(s, id); if (i != null) x.moves[i] = [p, n]; else if (!isDone(x) && !hadLastTurn(x, p)) x.moves.push([p, n]); });
-  const picker = pickTiles({ names: FARKLE_DICE.map(d => d[0]), worth: d => FARKLE_DICE[d][1], copies: () => 99, limit: 99, most: 30000, cls: 'small', empty: 'Tap what was set aside, for the whole turn.', missing: 'Tap what was set aside, or tap Farkle.' }, i != null && { typed: g.moves[i][1] });
+  const picker = pickTiles({ names: FARKLE_DICE.map(d => d[0]), worth: d => diceWorth(g, d), copies: () => 99, limit: 99, most: 30000, cls: 'small', empty: 'Tap what was set aside, for the whole turn.', missing: 'Tap what was set aside, or tap Farkle.' }, i != null && { typed: g.moves[i][1] });
   popup(`${name}: ${i == null ? 'this turn' : 'fix a turn'}`, h('div', {}, picker.body), [['Save', () => {
-    const { typed, cards } = picker.read(), n = typed ?? cards.reduce((t, k, d) => t + k * FARKLE_DICE[d][1], 0);
+    const { typed, cards } = picker.read(), n = typed ?? cards.reduce((t, k, d) => t + k * diceWorth(g, d), 0);
     if (n % 50) throw new Error('Farkle scores always end in 00 or 50.');
     save(n);
   }, 'go'], ['Farkle: 0', () => save(0)], i != null && ['Remove this turn', () => change(s => { gameIn(s, id).moves.splice(i, 1); }), 'bad']].filter(Boolean));
