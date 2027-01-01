@@ -83,7 +83,7 @@ async function newerGames(ctx, url, errors) {
 async function extras(ctx, url, errors) {
   const p = await ctx.newPage(); p.setDefaultTimeout(6000); p.on('pageerror', e => errors.push(e.message)); p.on('console', m => m.type() === 'error' && errors.push(m.text()));
   await p.addInitScript(() => { window.locks = 0; Object.defineProperty(navigator, 'wakeLock', { value: { request: async () => { const lock = new EventTarget(); window.locks++; lock.release = async () => { window.locks--; lock.dispatchEvent(new Event('release')); }; return lock; } } }); });
-  await p.goto(url); const { box, tap, closed, shot, page } = helpers(p), game = () => p.evaluate(() => S.games.at(-1)), locks = () => p.evaluate(() => locks);
+  await p.clock.install(); await p.goto(url); const { box, tap, closed, shot, page } = helpers(p), game = () => p.evaluate(() => S.games.at(-1)), locks = () => p.evaluate(() => locks);
   const check = g => p.evaluate(g => { try { checkBackup({ app: KEY, version: 1, state: { ...S, games: [g] } }); return true; } catch { return false; } }, g);
   await p.evaluate(() => change(s => { s.players = ['Ann', 'Bo', 'Cy', 'Dee'].map(name => ({ id: name, name })); }));
 
@@ -99,6 +99,9 @@ async function extras(ctx, url, errors) {
   await tap('Change dealer'); await tap('Ann', box()); await closed(); await p.getByText('Ann deals').waitFor(); await score(2); await p.getByText('Cy deals').waitFor();
   assert(await check(await game())); assert(!await check({ ...await game(), dealer: 3 }));
   await page('Scores'); assert.equal(await locks(), 0, 'the screen stays on after leaving a game'); await tap('Continue'); assert.equal(await locks(), 1);
+  // 10 minutes without a touch lets the screen turn off, and any touch starts the time again
+  await p.clock.fastForward(9 * 60e3); assert.equal(await locks(), 1); await p.locator('h1').click(); await p.clock.fastForward(9 * 60e3); assert.equal(await locks(), 1, 'a touch did not extend the time');
+  await p.clock.fastForward(61e3); assert.equal(await locks(), 0, 'the screen stays on with nobody there'); await p.locator('h1').click(); assert.equal(await locks(), 1);
   for (let r = 3; r < 11; r++) await score(r);
   await p.getByText('Bo won with 0 points').waitFor(); assert.equal(await locks(), 0, 'the screen stays on after a game');
   await tap('Play again'); await p.getByText('Round 1 of 11').waitFor(); assert.deepEqual((await game()).players, ['Cy', 'Bo', 'Ann']); assert.equal(await p.evaluate(() => S.games.length), 2); await p.evaluate(() => { change(s => { s.games.pop(); }); goTo('Scores'); });

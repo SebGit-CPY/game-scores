@@ -21,7 +21,7 @@ A score keeper for family card and board games, used by one person on an iPad. F
 
 **Phase 10 (usual printed rules):** each round saves the cards left and whether the phase was finished. A new round is added until someone finishes Phase 10. Most phases wins, then the lowest total.
 
-**Extras:** players are kept in the order they were ticked, which decides whose deal it is (Five Crowns, Phase 10). For cribbage in teams of two, the first player's partner is picked when the game starts, and both partners get the win. Play again repeats the players and settings. Stats adds up every game. After 5 finished games without a backup, the Scores page says so. The screen stays on during a game where the iPad allows it.
+**Extras:** players are kept in the order they were ticked, which decides whose deal it is (Five Crowns, Phase 10). For cribbage in teams of two, the first player's partner is picked when the game starts, and both partners get the win. Play again repeats the players and settings. Stats adds up every game. After 5 finished games without a backup, the Scores page says so. The screen stays on during a game where the iPad allows it, until 10 minutes pass without a touch.
 
 **Decisions**
 - Tap a card once for each copy held. Never more cards than were dealt, 10 of a rank or 6 jokers (two decks).

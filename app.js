@@ -1,4 +1,4 @@
-const VERSION = 20; // same number as in sw.js
+const VERSION = 21; // same number as in sw.js
 const KEY = 'game-scores';
 
 // ---------- Five Crowns rules ----------
@@ -869,15 +869,22 @@ const PAGES = {
   },
 };
 // Stops the iPad going dark while a game is being played. Older iPads cannot do this and carry on as before.
-let awake = null;
+let awake = null, idle = false, idleTimer;
 function keepAwake() {
-  const g = S.games.find(g => g.id === openGame), want = !!g && !isDone(g) && document.visibilityState === 'visible';
+  const g = S.games.find(g => g.id === openGame), want = !!g && !isDone(g) && !idle && document.visibilityState === 'visible';
   if (want && !awake) {
     const mine = awake = navigator.wakeLock?.request('screen').catch(() => null), gone = () => { if (awake === mine) awake = null; };
     mine?.then(lock => lock ? lock.addEventListener('release', gone) : gone());
   } else if (!want && awake) { awake.then(lock => lock?.release()); awake = null; }
 }
 document.addEventListener('visibilitychange', keepAwake);
+// After 10 minutes without a touch, the iPad may lock itself as usual. Any touch or typing starts the 10 minutes again.
+function touched() {
+  idle = false; clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => { idle = true; keepAwake(); }, 10 * 60 * 1000);
+  keepAwake();
+}
+for (const type of ['pointerdown', 'keydown']) document.addEventListener(type, touched, true);
 function render() {
   keepAwake();
   const g = S.games.find(g => g.id === openGame);
