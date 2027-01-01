@@ -110,7 +110,7 @@ const shots = process.argv[2], read = f => fs.readFileSync(path.join(__dirname, 
   await page('Scores'); assert.equal((await board()).length, 3); assert.equal((await board())[0], 'Ann 2 2');
 
   // Joker Rummy: first to 7 wins, a wrong tap can be taken back, and it has its own board
-  await tap('New Joker Rummy game'); await box().getByLabel('Cy').check(); const goal = () => box().getByLabel('Completed sets needed to win');
+  await tap('New Jok-R-ummy game'); await box().getByLabel('Cy').check(); const goal = () => box().getByLabel('Completed sets needed to win');
   assert.equal(await goal().inputValue(), '5'); await shot('start'); await goal().selectOption('7'); await tap('Start', box()); await closed();
   const pts = () => p.locator('.points').allInnerTexts();
   assert(await p.getByRole('button', { name: 'One less for Ann' }).isDisabled());
@@ -123,13 +123,13 @@ const shots = process.argv[2], read = f => fs.readFileSync(path.join(__dirname, 
   for (let i = 0; i < 6; i++) await tap('One more for Ann');
   await p.getByText('Ann and Bo tied with 7 points').waitFor();
   // House rules: typed once, shown on the Rules page and inside a game, and read as plain text
-  await page('Rules'); await p.getByText('jokers 50, that round').waitFor(); await tap('House rules for Joker Rummy');
+  await page('Rules'); await p.evaluate(() => document.querySelectorAll('.panel')[1].scrollIntoView()); await shot('fullrules'); await p.getByText('Jokers are 50, that round').waitFor(); await tap('House rules for Jok-R-ummy');
   await box().getByLabel('Our house rules').fill('Snacks first\n<b>No phones</b>'); await tap('Save', box()); await closed();
   await p.locator('.notes').getByText('<b>No phones</b>').waitFor(); await shot('rules');
   await page('History'); await tap('See scores', p.locator('li').first()); await tap('Rules', p.locator('main')); await box().getByText('Snacks first').waitFor(); await tap('Close', box()); await closed();
 
   // Ending early: the most points wins and it counts, and it can be taken back. The goal is remembered.
-  await page('Scores'); await tap('New Joker Rummy game'); assert.equal(await goal().inputValue(), '7'); await goal().selectOption('3'); await tap('Start', box()); await closed();
+  await page('Scores'); await tap('New Jok-R-ummy game'); assert.equal(await goal().inputValue(), '7'); await goal().selectOption('3'); await tap('Start', box()); await closed();
   await tap('End game early'); await p.getByText('Nobody has a point yet').waitFor(); await tap('One more for Cy');
   await tap('End game early'); await box().getByText('Cy won with 1 point.').waitFor(); await tap('End game', box()); await closed();
   await p.getByText('Ended early').waitFor(); await page('Scores'); assert.deepEqual(await board(1), ['Ann 1 2', 'Bo 1 2', 'Cy 1 2']);

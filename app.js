@@ -1,4 +1,4 @@
-const VERSION = 7; // same number as in sw.js
+const VERSION = 8; // same number as in sw.js
 const KEY = 'game-scores';
 
 // ---------- Five Crowns rules ----------
@@ -21,27 +21,82 @@ const MAX_GOAL = 15, goalOf = g => g.goal ?? 7; // games started in version 5 ha
 const whole = n => Number.isInteger(n) && n >= 0;
 const isEntry = x => x === null || (x && (whole(x.typed) || (x.typed == null && Array.isArray(x.cards) && x.cards.length === CARDS.length && x.cards.every(whole))));
 const RULES = {
-  'five-crowns': [
-    'Goal: have the lowest total after 11 rounds.',
-    'Deal 3 cards each in round 1, then one more card every round, up to 13.',
-    'Jokers are always wild. So is the card that matches the number dealt: 3s in round 1, 4s in round 2, up to Kings in round 11.',
-    'On your turn, take the top card of the deck or the discard pile, then discard one card.',
-    'Make books (3 or more of the same card) and runs (3 or more in a row in one suit). A wild can stand in for any card.',
-    'Go out when every card in your hand is in a book or a run, with one left to discard. Everyone else then gets one more turn.',
-    'Put down the books and runs you have. The cards left over count against you.',
-    'Points: jokers 50, that round\'s wild card 20, Jack 11, Queen 12, King 13, and the other cards their number.',
-  ],
-  'joker-rummy': [
-    'Goal: be the first to complete enough orange cards. The rule card says 5, and you choose the number when you start a game.',
-    'Everyone gets one orange card, kept secret, and 13 playing cards.',
-    'On your turn, take the top card of the deck or the discard pile, and end by discarding one card. With only one card left in your hand, you must take from the deck.',
-    'When you hold everything your orange card asks for, show it on your turn and lay those cards down. That is 1 point.',
-    'After that, you can lay down groups of 3 or more of a kind and add to sets already on the table, but not start new straights.',
-    'Jokers and 2s are wild, unless your orange card says no wilds. A set needs at least one card that is not wild. An Ace can be high or low in a straight.',
-    'A sun card is a free point. Put it with your completed cards and take a new orange card.',
-    'The round ends when someone plays their last card, or when everyone has completed their orange card.',
-    'Everyone is then dealt 13 new cards. If you completed your orange card you get a new one. If not, keep trying the same one. After three failed rounds you can swap it.',
-  ],
+  'five-crowns': {
+    'Goal': ['Have the lowest total after 11 rounds.'],
+    'Playing a round': [
+      'Deal 3 cards each in round 1, then one more card every round, up to 13.',
+      'Jokers are always wild. So is the card that matches the number dealt: 3s in round 1, 4s in round 2, up to Kings in round 11.',
+      'On your turn, take the top card of the deck or the discard pile, then discard one card.',
+      'Make books (3 or more of the same card) and runs (3 or more in a row in one suit). A wild can stand in for any card.',
+      'Go out when every card in your hand is in a book or a run, with one left to discard. Everyone else then gets one more turn.',
+    ],
+    'Scoring': [
+      'Put down the books and runs you have. The cards left over count against you.',
+      'Jokers are 50, that round\'s wild card is 20, Jack 11, Queen 12, King 13, and the other cards are their number.',
+    ],
+  },
+  'joker-rummy': {
+    'Goal': ['Be the first to complete 5 orange cards (the rule card calls them program cards). In this app you can pick a different number when you start a game.'],
+    'Setting up': [
+      'To pick the first dealer, shuffle the 108 playing cards and deal them face up, one at a time. The first person to get a spade deals.',
+      'The dealer shuffles the orange cards and gives one to each player. Keep yours secret until you complete it.',
+      'The dealer gathers the playing cards, shuffles again, and deals 13 to each player. Keep your hand hidden.',
+      'Put the rest face down in the middle as the deck. Turn the top card face up beside it to start the discard pile.',
+      'Play goes clockwise.',
+    ],
+    'Your turn': [
+      'The player to the left of the dealer starts each round.',
+      'First, take a card: either the top of the deck or the top of the discard pile.',
+      'If you now hold everything your orange card asks for, you can complete it.',
+      'End your turn by discarding one card, unless you have already finished the round by playing your last one.',
+    ],
+    'Completing your orange card': [
+      'Show your orange card and lay down the cards that complete it.',
+      'Some orange cards ask for more than one thing. You need all of it before you can show the card.',
+      'Leave the finished card face up in front of you for the rest of the game, so everyone can see how many you have.',
+    ],
+    'Playing the rest of your hand': [
+      'Once your orange card is done, you can lay down groups of 3 or more of a kind.',
+      'You can also add cards to any set on the table, yours or someone else\'s.',
+      'You cannot start a new straight.',
+      'You still end your turn with a discard.',
+    ],
+    'End of a round': [
+      'The round ends when someone plays their last card, either as a discard or onto a set on the table.',
+      'It also ends when everyone has completed their orange card.',
+    ],
+    'Next round and winning': [
+      'The deal passes to the next player clockwise.',
+      'Only players who completed their orange card get a new one. Everyone else keeps trying the same card.',
+      'All the playing cards go back to the dealer, who shuffles and deals 13 new ones to each player.',
+      'The first to complete the 5th orange card wins right away, even with cards still in hand.',
+      'If you fail to complete the same orange card for three rounds, you may swap it for a new one.',
+    ],
+    'Reading an orange card': [
+      'Straight (arrow going diagonally): cards in a row, all the same suit. You choose where it starts, but use the number of cards shown.',
+      '3 or more of a kind (arrow going straight up and down): cards of the same value. You choose the value, but use the number of cards shown.',
+      'A number or letter on one of the cards: you must use that value.',
+      'Suits at the bottom: use only those suits. You do not have to use all of them.',
+      '2x or 3x at the top: you need that many of the combination.',
+      'A crossed-out joker at the bottom: no jokers or 2s allowed.',
+    ],
+    'Wild cards and Aces': [
+      'There are 12 wild cards: 4 jokers and all eight 2s. They can stand in for any card. A 2 is always wild, never a plain 2.',
+      'Once a wild is played as a certain card, it stays that card for the rest of the round.',
+      'In a straight, an Ace can be the lowest card or the highest, after the King. Once played, it stays that way for the round.',
+    ],
+    'Sun cards': [
+      'There are two, and each one counts as a completed orange card for free.',
+      'If you are dealt one, put it with your completed cards and ask the dealer for another orange card.',
+      'If the sun is your 5th, you win right away.',
+    ],
+    'Not allowed': [
+      'A set made only of wild cards. It needs at least one regular card.',
+      'Adding to other players\' sets before you have completed your own orange card.',
+      'Splitting up a set on the table to make new ones.',
+      'Taking from the discard pile when you have only one card left. You must take from the deck.',
+    ],
+  },
 };
 // start: what a new game holds. best: which score wins. valid: checks a game from a backup.
 const GAMES = {
@@ -52,7 +107,7 @@ const GAMES = {
     valid: g => Array.isArray(g.scores) && g.scores.length === ROUNDS && g.scores.every(row => Array.isArray(row) && row.length === g.players.length && row.every(isEntry)),
   },
   'joker-rummy': {
-    name: 'Joker Rummy', max: 8, goal: 5, best: Math.max, score: (g, p) => g.points[p], page: jokerPage,
+    name: 'Jok-R-ummy', max: 8, goal: 5, best: Math.max, score: (g, p) => g.points[p], page: jokerPage,
     start: (players, goal) => ({ points: players.map(() => 0), goal }),
     done: g => g.points.includes(goalOf(g)), status: g => `First to ${goalOf(g)}`,
     valid: g => Array.isArray(g.points) && g.points.length === g.players.length && whole(goalOf(g)) && goalOf(g) > 0 && goalOf(g) <= MAX_GOAL && g.points.every(n => whole(n) && n <= goalOf(g)),
@@ -186,7 +241,7 @@ function deleteGame(g) {
   popup('Delete this game?', h('div', {}, h('p', {}, about(g)), h('p', {}, 'Its scores will be gone for good, and it will not count on the main board.')),
     [['Delete', () => { change(s => { s.games = s.games.filter(x => x.id !== g.id); }); goTo(isDone(g) ? 'History' : 'Scores'); }, 'bad']], 'Keep it');
 }
-const rulesFor = game => [h('ul', { class: 'rules' }, RULES[game].map(r => h('li', {}, r))), h('h3', {}, 'Our house rules'), h('p', { class: S.notes?.[game] ? 'notes' : 'soft' }, S.notes?.[game] || 'None yet. Add them on the Rules page.')];
+const rulesFor = game => [...Object.entries(RULES[game]).flatMap(([title, lines]) => [h('h3', {}, title), h('ul', { class: 'rules' }, lines.map(r => h('li', {}, r)))]), h('h3', {}, 'Our house rules'), h('p', { class: S.notes?.[game] ? 'notes' : 'soft' }, S.notes?.[game] || 'None yet. Add them on the Rules page.')];
 const rulesButton = g => btn('Rules', () => popup(`${GAMES[g.game].name} rules`, h('div', {}, rulesFor(g.game)), [], 'Close'));
 function editNotes(game) {
   const box = h('textarea', { rows: 8, maxlength: 5000, 'aria-label': 'Our house rules' });
@@ -206,7 +261,7 @@ function jokerPage(g) {
     change(s => { const x = gameIn(s, g.id); x.points[p] = Math.min(goal, Math.max(0, x.points[p] + by)); });
     document.querySelectorAll(by > 0 ? '.more' : '.less')[p].focus(); // the page was redrawn
   };
-  return [h('div', { class: 'row top' }, h('h1', { class: 'grow' }, 'Joker Rummy'), rulesButton(g), btn('Back', () => goTo(done ? 'History' : 'Scores'))),
+  return [h('div', { class: 'row top' }, h('h1', { class: 'grow' }, 'Jok-R-ummy'), rulesButton(g), btn('Back', () => goTo(done ? 'History' : 'Scores'))),
     done ? winPanel(g, 'Saved in History. You can still fix the points below.')
       : h('div', { class: 'panel' }, 'Tap + when someone completes their orange card, and for every sun they draw.'),
     h('div', { class: 'players' }, names.map((n, p) => {
