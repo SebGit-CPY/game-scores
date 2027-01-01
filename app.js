@@ -1,4 +1,4 @@
-const VERSION = 12; // same number as in sw.js
+const VERSION = 13; // same number as in sw.js
 const KEY = 'game-scores';
 
 // ---------- Five Crowns rules ----------
@@ -47,6 +47,14 @@ function pegs(g) {
   const front = g.players.map(() => 0), back = [...front];
   for (const [p, n] of g.moves) { back[p] = front[p]; front[p] = Math.min(CRIB_GOAL, front[p] + n); }
   return { front, back };
+}
+
+// Who had not passed the skunk lines (60 and 90) when someone reached 121. Needs the iPad as the board.
+function skunkText(g) {
+  const at = g.moves ? pegs(g).front : [];
+  if (!at.includes(CRIB_GOAL)) return '';
+  const who = (from, to) => g.players.filter((_, p) => at[p] >= from && at[p] <= to).map(nameOf);
+  return [[who(0, 60), 'double skunked'], [who(61, 90), 'skunked']].filter(([names]) => names.length).map(([names, word]) => `${list(names)} ${names.length > 1 ? 'were' : 'was'} ${word}.`).join(' ');
 }
 
 // ---------- every game ----------
@@ -114,6 +122,11 @@ const RULES = {
       'Each run of 3 or more gets 1 for each card.',
       '4 cards in your hand of the same suit get 4, or 5 if the starter matches too. In the crib, all 5 have to match.',
       'A Jack in your hand with the same suit as the starter gets 1.',
+    ],
+    'Skunks': [
+      'If you have 90 or less when someone reaches 121, you are skunked.',
+      'If you have 60 or less, you are double skunked.',
+      'Some families count a skunk as 2 wins and a double skunk as more. This app counts every game as 1 win.',
     ],
   },
   'joker-rummy': {
@@ -378,10 +391,10 @@ function pegPage(g) {
     document.getElementById(`peg-${p}-${n}`)?.focus(); // the page was redrawn
   };
   const hole = (p, at) => h('i', { class: at === front[p] ? 'front' : at === back[p] ? 'back' : at < front[p] && 'past' });
-  const track = p => h('div', { class: 'track', 'aria-hidden': 'true' }, upTo(0, 3).map(r => h('div', { class: 'holes' },
-    upTo(0, 5).map(five => h('span', {}, upTo(1, 5).map(i => hole(p, r * 30 + five * 5 + i)))), r < 3 ? h('b', {}, String((r + 1) * 30)) : h('b', { class: 'finish' }, hole(p, CRIB_GOAL)))));
+  const track = p => h('div', { class: 'track', 'aria-hidden': 'true' }, upTo(0, 3).flatMap(r => [h('div', { class: 'holes' },
+    upTo(0, 5).map(five => h('span', {}, upTo(1, 5).map(i => hole(p, r * 30 + five * 5 + i)))), r < 3 ? h('b', {}, String((r + 1) * 30)) : h('b', { class: 'finish' }, hole(p, CRIB_GOAL))), r === 1 && h('div', { class: 'skunk' }, 'Double skunk'), r === 2 && h('div', { class: 'skunk' }, 'Skunk')]));
   return [h('div', { class: 'row top' }, h('h1', { class: 'grow' }, 'Cribbage'), rulesButton(g), btn('Back', () => goTo(done ? 'History' : 'Scores'))),
-    done && winPanel(g, 'Saved in History. Wrong tap? Use Undo.'),
+    done && winPanel(g, `${skunkText(g)} Saved in History. Wrong tap? Use Undo.`.trim()),
     h('div', { class: 'lanes' }, names.map((n, p) => h('div', { class: `panel lane lane${p}` },
       h('div', { class: 'row lanehead' }, h('h2', { class: 'grow' }, n), last?.[0] === p && h('span', { class: 'soft' }, `+${last[1]}`), h('div', { class: 'pegscore', role: 'status', 'aria-label': `${n}: ${count(front[p], 'point')}` }, `${front[p]}${front[p] && lead.includes(p) ? ' ★' : ''}`)),
       track(p), !done && h('div', { class: 'pegbuttons' }, PEG.map(v => btn(`+${v}`, () => peg(p, v), null, { id: `peg-${p}-${v}`, 'aria-label': `${n} scored ${v}` })),
@@ -512,7 +525,7 @@ async function updateNow() {
 }
 
 // ---------- pages ----------
-const gameList = games => h('ul', {}, [...games].reverse().map(g => h('li', {}, h('div', { class: 'grow' }, isDone(g) ? winText(g) : GAMES[g.game].status(g), h('small', {}, about(g))), btn(isDone(g) ? 'See scores' : 'Continue', () => goTo(isDone(g) ? 'History' : 'Scores', g.id), !isDone(g) && 'go'), btn('Delete', () => deleteGame(g), 'bad', { 'aria-label': `Delete ${about(g)}` }))));
+const gameList = games => h('ul', {}, [...games].reverse().map(g => h('li', {}, h('div', { class: 'grow' }, isDone(g) ? `${winText(g)}${skunkText(g) && `. ${skunkText(g)}`}` : GAMES[g.game].status(g), h('small', {}, about(g))), btn(isDone(g) ? 'See scores' : 'Continue', () => goTo(isDone(g) ? 'History' : 'Scores', g.id), !isDone(g) && 'go'), btn('Delete', () => deleteGame(g), 'bad', { 'aria-label': `Delete ${about(g)}` }))));
 function winBoard(game) {
   const { name } = GAMES[game], done = S.games.filter(g => g.game === game && isDone(g));
   const board = S.players.map(p => ({ name: p.name, wins: done.filter(g => leaders(g).some(i => g.players[i] === p.id)).length, played: done.filter(g => g.players.includes(p.id)).length })).filter(x => x.played).sort((a, b) => b.wins - a.wins || a.played - b.played);

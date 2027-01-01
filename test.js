@@ -209,6 +209,11 @@ const shots = process.argv[2], read = f => fs.readFileSync(path.join(__dirname, 
   assert.equal((await laneScores())[0], '120 ★'); await tap('Ann scored 12'); // stops at 121
   await p.getByText('Ann won with 121 points').waitFor(); assert.equal(await at(0, 'front'), 121); assert.equal(await p.locator('.pegbuttons').count(), 0);
   await tap('Undo Ann +12'); assert.equal((await laneScores())[0], '120 ★'); await tap('Ann scored 1'); await p.getByText('Ann won with 121 points').waitFor();
+  await p.locator('.win').getByText('Bo was double skunked.').waitFor(); assert.deepEqual(await p.locator('.lane0 .skunk').allInnerTexts(), ['Double skunk', 'Skunk']);
+  const skunk = (...others) => p.evaluate(list => { const ids = S.players.map(x => x.id); return skunkText({ players: ids.slice(0, list.length), moves: list.flatMap((n, i) => Array(n).fill([i, 1])) }); }, others);
+  assert.deepEqual([await skunk(121, 60), await skunk(121, 61), await skunk(121, 90), await skunk(121, 91), await skunk(120, 10), await skunk(121, 90, 20)],
+    ['Bo was double skunked.', 'Bo was skunked.', 'Bo was skunked.', '', '', 'Cy was double skunked. Bo was skunked.']);
+  await shot('skunk'); await page('History'); await p.getByText('Ann won. Bo was double skunked.').waitFor();
   await page('Scores'); assert.deepEqual(await board(3), ['Ann 1 2', 'Bo 1 2']);
   await page('Backup'); const [pegged] = await Promise.all([p.waitForEvent('download'), tap('Save a backup')]), pegText = fs.readFileSync(await pegged.path(), 'utf8');
   const wrongPeg = JSON.parse(pegText); wrongPeg.state.games.at(-1).moves[0] = [5, 2]; await give(JSON.stringify(wrongPeg)); await p.getByText('Nothing was changed').waitFor();
