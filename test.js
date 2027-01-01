@@ -168,7 +168,14 @@ const shots = process.argv[2], read = f => fs.readFileSync(path.join(__dirname, 
   for (const [n, a, b] of [['3 of a kind', 24, 0], ['4 of a kind', 0, 30], ['Full house', 25, 25], ['Small straight', 30, 30], ['Large straight', 0, 40]]) { await cell('Ann', n, a); await cell('Bo', n, b); }
   await cell('Ann', 'Yahtzee', 50); await extra('Ann').click(); await box().locator('.choices button').nth(2).click(); await closed();
   await cell('Bo', 'Yahtzee', 0); assert(await extra('Bo').isDisabled());
-  await shot('yahtzee'); await tap('Ann, Chance: empty'); await shot('chance'); await tap('Cancel', box()); await closed();
+  await shot('yahtzee'); 
+  // Dice can be tapped instead of added up, and a hand that does not fit cannot be saved
+  await tap('Ann, 3 of a kind: 24'); for (const n of [2, 2, 5, 5, 6]) await tap(`Add a ${n}`, box());
+  await box().getByText('not 3 of a kind').waitFor(); assert.equal(await box().getByRole('button', { name: /^Save/ }).count(), 0); assert(await box().getByRole('button', { name: 'Add a 1', exact: true }).isDisabled());
+  await tap('Take back the 6', box()); await tap('Add a 5', box()); await box().getByText('2 + 2 + 5 + 5 + 5 = 19').waitFor(); await tap('Save 19', box()); await closed(); await cell('Ann', '3 of a kind', 24);
+  await tap('Ann, Chance: empty'); for (const n of [1, 3, 4, 6, 6]) await tap(`Add a ${n}`, box()); await shot('chance');
+  for (const size of [{ width: 810, height: 1080 }, { width: 1080, height: 810 }]) { await p.setViewportSize(size); assert(await box().evaluate(d => d.scrollHeight <= d.clientHeight), `dice window scrolls at ${size.width} wide`); }
+  await p.setViewportSize({ width: 810, height: 1080 }); await tap('Cancel', box()); await closed();
   await cell('Ann', 'Chance', 5); await cell('Bo', 'Chance', 30);
   assert.deepEqual(await totals(), ['432 ★', '217']); // Ann 98+24+25+30+50+200+5, Bo 62+30+25+30+40+30
   await p.getByText('Ann won with 432 points').waitFor(); await page('Scores'); assert.deepEqual(await board(2), ['Ann 1 1', 'Bo 0 1']);

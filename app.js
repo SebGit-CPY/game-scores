@@ -1,4 +1,4 @@
-const VERSION = 9; // same number as in sw.js
+const VERSION = 10; // same number as in sw.js
 const KEY = 'game-scores';
 
 // ---------- Five Crowns rules ----------
@@ -18,18 +18,18 @@ const currentRound = g => g.scores.findIndex(row => row.includes(null)); // -1 w
 const MAX_GOAL = 15, goalOf = g => g.goal ?? 7; // games started in version 5 had no choice and went to 7
 
 // ---------- Yahtzee rules ----------
-// The 13 boxes in card order. choices: every score the box can hold.
+// The 13 boxes in card order. choices: every score the box can hold. same: how many dice must match, for boxes that add up all five.
 const upTo = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
 const DICE = upTo(5, 30); // five dice added up
 const BOXES = [
   ...['Ones', 'Twos', 'Threes', 'Fours', 'Fives', 'Sixes'].map((name, i) => ({ name, hint: `Add up only the ${i + 1}s.`, choices: upTo(0, 5).map(n => n * (i + 1)), face: i + 1 })),
-  { name: '3 of a kind', hint: 'At least 3 dice the same. Add up all 5 dice.', choices: [0, ...DICE] },
-  { name: '4 of a kind', hint: 'At least 4 dice the same. Add up all 5 dice.', choices: [0, ...DICE] },
+  { name: '3 of a kind', hint: 'At least 3 dice the same.', same: 3, choices: [0, ...DICE] },
+  { name: '4 of a kind', hint: 'At least 4 dice the same.', same: 4, choices: [0, ...DICE] },
   { name: 'Full house', hint: '3 of one number and 2 of another.', choices: [0, 25] },
   { name: 'Small straight', hint: '4 numbers in a row.', choices: [0, 30] },
   { name: 'Large straight', hint: '5 numbers in a row.', choices: [0, 40] },
   { name: 'Yahtzee', hint: 'All 5 dice the same.', choices: [0, 50] },
-  { name: 'Chance', hint: 'Anything goes. Add up all 5 dice.', choices: DICE },
+  { name: 'Chance', hint: 'Anything goes.', same: 1, choices: DICE },
 ];
 const UPPER = 6, YAHTZEE = 11, EXTRAS = upTo(0, 12);
 const sumOf = list => list.reduce((a, b) => a + b, 0); // an empty box is null, which adds nothing
@@ -327,10 +327,28 @@ function jokerPage(g) {
     h('p', { class: 'soft' }, `First to ${goal} wins.`),
     h('div', { class: 'row' }, endButton(g, !best && 'Nobody has a point yet. You can delete the game instead.'), btn('Delete this game', () => deleteGame(g), 'bad'))];
 }
+// Tap the five dice and the app adds them up.
+function diceAdder(same, done) {
+  const picked = [], face = n => h('span', { class: 'die', 'aria-hidden': 'true' }, '⚀⚁⚂⚃⚄⚅'[n - 1]);
+  const faces = upTo(1, 6).map(n => h('button', { type: 'button', 'aria-label': `Add a ${n}`, onclick: () => { picked.push(n); show(); } }, face(n)));
+  const mine = h('div', { class: 'dice' }), text = h('p', { class: 'sum grow', role: 'status' });
+  const use = h('button', { type: 'button', class: 'go', onclick: e => done(sumOf(picked), e) });
+  function show() {
+    const full = picked.length === 5, fits = upTo(1, 6).some(n => picked.filter(x => x === n).length >= same);
+    faces.forEach(f => { f.disabled = full; });
+    mine.replaceChildren(...upTo(0, 4).map(i => picked[i] ? h('button', { type: 'button', class: 'mine', 'aria-label': `Take back the ${picked[i]}`, onclick: () => { picked.splice(i, 1); show(); } }, face(picked[i])) : h('span', { class: 'slot' })));
+    text.textContent = !picked.length ? 'Tap the dice you rolled.' : !full ? `${sumOf(picked)} so far. ${5 - picked.length} more to tap.` : fits ? `${picked.join(' + ')} = ${sumOf(picked)}` : `That is not ${same} of a kind, so it scores 0 here.`;
+    use.hidden = !(full && fits);
+    use.textContent = `Save ${sumOf(picked)}`;
+  }
+  show();
+  return h('div', {}, h('div', { class: 'dice' }, faces), h('p', { class: 'soft under' }, 'Your dice (tap one to take it back)'), mine, h('div', { class: 'row sumrow' }, text, use), h('h3', {}, 'Or tap the total yourself'));
+}
 // One tap on a score saves it.
-function pickScore(title, hint, options, chosen, save) {
-  const body = h('div', {}, h('p', {}, hint), h('div', { class: 'choices' }, options.map(([value, note]) =>
-    h('button', { type: 'button', 'aria-pressed': String(value === chosen), onclick: e => { try { save(value); e.target.closest('dialog').close(); } catch (x) { toast(problem(x)); } } }, String(value), note && h('small', {}, note)))));
+function pickScore(title, hint, options, chosen, save, same) {
+  const use = (value, e) => { try { save(value); e.target.closest('dialog').close(); } catch (x) { toast(problem(x)); } };
+  const body = h('div', {}, h('p', {}, hint), same && diceAdder(same, use), h('div', { class: same ? 'choices many' : 'choices' }, options.map(([value, note]) =>
+    h('button', { type: 'button', 'aria-pressed': String(value === chosen), onclick: e => use(value, e) }, String(value), !same && note && h('small', {}, note)))));
   popup(title, body, chosen == null ? [] : [['Erase score', () => save(null), 'bad']]);
 }
 function yahtzeePage(g) {
@@ -339,9 +357,9 @@ function yahtzeePage(g) {
   const next = g.players.findIndex((_, p) => filled(g, p) === turns);
   const row = (label, cells, cls) => h('tr', { class: cls }, h('th', { scope: 'row' }, label), cells);
   const boxRow = i => row(BOXES[i].name, names.map((n, p) => {
-    const { name, hint, choices, face } = BOXES[i], x = g.boxes[p][i];
+    const { name, hint, choices, face, same } = BOXES[i], x = g.boxes[p][i];
     const note = v => face ? count(v / face, 'die').replace('dies', 'dice') : v === 0 ? 'missed it' : choices.length === 2 && 'got it';
-    return h('td', {}, btn(x === null ? '–' : String(x), () => pickScore(`${n}: ${name}`, hint, choices.map(v => [v, note(v)]), x, v => change(s => { gameIn(s, g.id).boxes[p][i] = v; })),
+    return h('td', {}, btn(x === null ? '–' : String(x), () => pickScore(`${n}: ${name}`, hint, choices.map(v => [v, note(v)]), x, v => change(s => { gameIn(s, g.id).boxes[p][i] = v; }), same),
       null, { 'aria-label': `${n}, ${name}: ${x ?? 'empty'}`, disabled: done && x === null }));
   }));
   const plain = (label, value, cls) => row(label, names.map((_, p) => h('td', {}, String(value(p)))), cls);

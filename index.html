@@ -53,6 +53,8 @@ dialog { width:min(720px, 96vw); max-height:94dvh; overscroll-behavior:contain; 
 h3 { font-size:20px; margin:16px 0 6px; } ul.rules { list-style:disc; padding-left:26px; } .rules li { display:list-item; border:0; padding:4px 0; } .notes { white-space:pre-wrap; overflow-wrap:anywhere; }
 .yahtzee td button { border-color:var(--line); } .yahtzee tr.now th { font-size:19px; } .yahtzee .soft td { padding:8px 3px; }
 .choices { display:grid; grid-template-columns:repeat(auto-fit, minmax(92px, 1fr)); gap:10px; } .choices button { min-height:72px; padding:4px; font-size:28px; line-height:1.15; } .choices button[aria-pressed=true] { background:var(--main); color:#fff; } .choices [aria-pressed=true] small { color:#fff; }
+.choices.many { grid-template-columns:repeat(auto-fit, minmax(60px, 1fr)); gap:8px; } .many button { min-height:50px; font-size:22px; }
+.dice { display:flex; gap:10px; } .dice > * { flex:1; max-width:100px; height:76px; padding:0; } .die { font-size:62px; line-height:70px; font-weight:400; } .dice .mine { background:#e4e4f5; } .slot { border:2px dashed var(--line); border-radius:10px; } .under { margin:10px 0 4px; font-size:17px; } .dice + .sumrow { margin:10px 0 0; min-height:52px; }
 label.goal { margin-top:18px; } .goal select { margin-top:4px; }
 #toast { pointer-events:none; position:fixed; left:50%; bottom:calc(96px + env(safe-area-inset-bottom)); transform:translateX(-50%); width:max-content; max-width:94vw; background:var(--ink); color:#fff; padding:14px 20px; border-radius:12px; } #toast:empty { display:none; }
 #update { position:sticky; top:0; z-index:1; display:flex; gap:16px; align-items:center; padding:10px 20px; background:var(--ink); color:#fff; }
