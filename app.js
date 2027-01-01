@@ -1,10 +1,10 @@
-const VERSION = 4; // same number as in sw.js
+const VERSION = 5; // same number as in sw.js
 const KEY = 'game-scores';
 
 // ---------- Five Crowns rules ----------
 // Rounds and cards both count from 0, so card number `round` is that round's wild card.
 const CARDS = ['3', '4', '5', '6', '7', '8', '9', '10', 'Jack', 'Queen', 'King', 'Joker'];
-const ROUNDS = 11, JOKER = 11, MAX_PLAYERS = 7;
+const ROUNDS = 11, JOKER = 11;
 const dealt = round => round + 3;
 const worth = (card, round) => card === JOKER ? 50 : card === round ? 20 : card + 3;
 const copies = card => card === JOKER ? 6 : 10; // in the two decks
@@ -14,11 +14,32 @@ const wilds = round => CARDS[round] + 's are wild';
 
 const total = (g, p) => g.scores.reduce((t, row, r) => t + (row[p] ? points(row[p], r) : 0), 0);
 const currentRound = g => g.scores.findIndex(row => row.includes(null)); // -1 when the game is finished
-const isDone = g => currentRound(g) < 0;
-// Player numbers with the lowest total, so a tie gives more than one.
+
+const JOKER_GOAL = 7; // Joker Rummy points needed to win
+
+// ---------- every game ----------
+const whole = n => Number.isInteger(n) && n >= 0;
+const isEntry = x => x === null || (x && (whole(x.typed) || (x.typed == null && Array.isArray(x.cards) && x.cards.length === CARDS.length && x.cards.every(whole))));
+// start: what a new game holds. best: which score wins. valid: checks a game from a backup.
+const GAMES = {
+  'five-crowns': {
+    name: 'Five Crowns', max: 7, best: Math.min, score: total, page: crownsPage,
+    start: players => ({ scores: Array.from({ length: ROUNDS }, () => players.map(() => null)) }),
+    done: g => currentRound(g) < 0, status: g => `Round ${currentRound(g) + 1} of ${ROUNDS}`,
+    valid: g => Array.isArray(g.scores) && g.scores.length === ROUNDS && g.scores.every(row => Array.isArray(row) && row.length === g.players.length && row.every(isEntry)),
+  },
+  'joker-rummy': {
+    name: 'Joker Rummy', max: 8, best: Math.max, score: (g, p) => g.points[p], page: jokerPage,
+    start: players => ({ points: players.map(() => 0) }),
+    done: g => g.points.includes(JOKER_GOAL), status: () => `First to ${JOKER_GOAL} points`,
+    valid: g => Array.isArray(g.points) && g.points.length === g.players.length && g.points.every(n => whole(n) && n <= JOKER_GOAL),
+  },
+};
+const isDone = g => GAMES[g.game].done(g);
+// Player numbers with the best score, so a tie gives more than one.
 function leaders(g) {
-  const totals = g.players.map((_, p) => total(g, p)), low = Math.min(...totals);
-  return totals.flatMap((t, p) => t === low ? [p] : []);
+  const { score, best } = GAMES[g.game], scores = g.players.map((_, p) => score(g, p)), top = best(...scores);
+  return scores.flatMap((t, p) => t === top ? [p] : []);
 }
 
 // ---------- storage ----------
@@ -68,24 +89,25 @@ function popup(title, body, actions, cancel = 'Cancel') {
 const nameBox = (value = '') => h('input', { 'aria-label': 'Name', placeholder: 'Name', maxlength: 20, autocomplete: 'off', value });
 const showDate = at => new Date(at).toLocaleDateString(undefined, { weekday: 'short', month: 'long', day: 'numeric', year: 'numeric' });
 const list = names => names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+const winPanel = (g, hint) => h('div', { class: 'panel win' }, h('h2', {}, `${winText(g)} with ${count(GAMES[g.game].score(g, leaders(g)[0]), 'point')}`), hint);
 const winText = g => { const w = leaders(g).map(p => nameOf(g.players[p])); return w.length > 1 ? `${list(w)} tied` : `${w[0]} won`; };
 const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const goTo = (name, game = null) => { tab = name; openGame = game; render(); scrollTo(0, 0); };
 
 // ---------- playing ----------
-function newGame() {
-  const last = S.games.at(-1)?.players || [], people = h('div');
+function newGame(game) {
+  const { name: title, max, start } = GAMES[game], last = S.games.at(-1)?.players || [], people = h('div');
   const tick = (p, on) => people.append(h('label', { class: 'pick' }, h('input', { type: 'checkbox', class: 'tick', value: p.id, checked: on }), p.name));
   S.players.forEach(p => tick(p, last.includes(p.id)));
   const name = nameBox(), err = h('p', { class: 'err', role: 'alert' });
   const add = () => { try { tick(addPlayer(name.value), true); name.value = err.textContent = ''; } catch (e) { err.textContent = problem(e); } };
   name.onkeydown = e => { if (e.key === 'Enter') add(); };
-  popup('Who is playing Five Crowns?', h('div', {}, people, h('div', { class: 'row' }, h('div', { class: 'grow' }, name), h('button', { type: 'button', onclick: add }, 'Add player')), err), [['Start', () => {
+  popup(`Who is playing ${title}?`, h('div', {}, people, h('div', { class: 'row' }, h('div', { class: 'grow' }, name), h('button', { type: 'button', onclick: add }, 'Add player')), err), [['Start', () => {
     if (name.value.trim()) throw new Error(`Tap Add player to add ${name.value.trim()}, or clear the name.`);
     const players = [...people.querySelectorAll(':checked')].map(x => x.value);
-    if (players.length < 2 || players.length > MAX_PLAYERS) throw new Error(`Tick 2 to ${MAX_PLAYERS} players.`);
+    if (players.length < 2 || players.length > max) throw new Error(`Tick 2 to ${max} players.`);
     const id = crypto.randomUUID();
-    change(s => s.games.push({ id, game: 'five-crowns', startedAt: Date.now(), players, scores: Array.from({ length: ROUNDS }, () => players.map(() => null)) }));
+    change(s => s.games.push({ id, game, startedAt: Date.now(), players, ...start(players) }));
     goTo('Scores', id);
   }, 'go']]);
 }
@@ -133,18 +155,36 @@ function scoreHand(id, round, p) {
     old && ['Erase score', () => save(null), 'bad']].filter(Boolean));
 }
 
-const about = g => `Five Crowns · ${list(g.players.map(nameOf))} · ${showDate(g.startedAt)}`;
+const about = g => `${GAMES[g.game].name} · ${list(g.players.map(nameOf))} · ${showDate(g.startedAt)}`;
 function deleteGame(g) {
   popup('Delete this game?', h('div', {}, h('p', {}, about(g)), h('p', {}, 'Its scores will be gone for good, and it will not count on the main board.')),
     [['Delete', () => { change(s => { s.games = s.games.filter(x => x.id !== g.id); }); goTo(isDone(g) ? 'History' : 'Scores'); }, 'bad']], 'Keep it');
 }
-function gamePage(g) {
+// A point for each orange card completed and each sun drawn.
+function jokerPage(g) {
+  const names = g.players.map(nameOf), lead = leaders(g), best = g.points[lead[0]], done = isDone(g);
+  const bump = (p, by) => {
+    change(s => { const x = gameIn(s, g.id); x.points[p] = Math.min(JOKER_GOAL, Math.max(0, x.points[p] + by)); });
+    document.querySelectorAll(by > 0 ? '.more' : '.less')[p].focus(); // the page was redrawn
+  };
+  return [h('div', { class: 'row top' }, h('h1', {}, 'Joker Rummy'), btn('Back', () => goTo(done ? 'History' : 'Scores'))),
+    done ? winPanel(g, 'Saved in History. If someone else got a point on the same deal, add it below. Everyone who reached 7 wins.')
+      : h('div', { class: 'panel' }, 'Tap + when someone completes their orange card, and for every sun they draw.'),
+    h('div', { class: 'players' }, names.map((n, p) => {
+      const first = best > 0 && lead.includes(p);
+      return h('div', { class: `card${first ? ' wild' : ''}` }, h('h2', {}, n), h('div', { class: 'points', role: 'status', 'aria-label': `${n}: ${count(g.points[p], 'point')}` }, `${g.points[p]}${first ? ' ★' : ''}`),
+        h('div', { class: 'pm' }, btn('−', () => bump(p, -1), 'less', { 'aria-label': `One less for ${n}`, disabled: !g.points[p] }), btn('+', () => bump(p, 1), 'more', { 'aria-label': `One more for ${n}`, disabled: g.points[p] >= JOKER_GOAL })));
+    })),
+    h('p', { class: 'soft' }, `First to ${JOKER_GOAL} points wins.`),
+    btn('Delete this game', () => deleteGame(g), 'bad')];
+}
+function crownsPage(g) {
   const now = currentRound(g), done = now < 0, lead = leaders(g);
   // Totals are only fair to compare when everyone has played the same number of rounds.
   const even = done || (now > 0 && g.scores[now].every(x => x === null));
   const names = g.players.map(nameOf);
   return [h('div', { class: 'row top' }, h('h1', {}, 'Five Crowns'), btn('Back', () => goTo(done ? 'History' : 'Scores'))),
-    done ? h('div', { class: 'panel win' }, h('h2', {}, `${winText(g)} with ${total(g, lead[0])} points`), 'Saved in History. Tap any score to fix it.')
+    done ? winPanel(g, 'Saved in History. Tap any score to fix it.')
       : h('div', { class: 'panel row' }, h('div', { class: 'grow' }, h('h2', {}, `Round ${now + 1} of ${ROUNDS}`), `Deal ${dealt(now)} cards. ${wilds(now)}.`), btn(`Score round ${now + 1}`, () => scoreHand(g.id, now, g.scores[now].indexOf(null)), 'go')),
     h('div', { class: 'panel scroll' }, h('table', { class: 'sheet' },
       h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Wild'), names.map(n => h('th', { scope: 'col' }, n)))),
@@ -169,13 +209,11 @@ async function saveBackup() {
   toast('Backup saved');
 }
 function checkBackup(b) {
-  const text = t => typeof t === 'string' && t !== '', whole = n => Number.isInteger(n) && n >= 0, s = b?.state;
-  const entry = x => x === null || (x && (whole(x.typed) || (x.typed == null && Array.isArray(x.cards) && x.cards.length === CARDS.length && x.cards.every(whole))));
+  const text = t => typeof t === 'string' && t !== '', s = b?.state;
   const ok = b?.app === KEY && b.version === 1 && Array.isArray(s?.players) && Array.isArray(s.games) && Number.isFinite(s.backupAt)
     && s.players.every(p => text(p?.id) && text(p.name))
-    && s.games.every(g => text(g?.id) && g.game === 'five-crowns' && Number.isFinite(g.startedAt)
-      && Array.isArray(g.players) && g.players.length > 1 && g.players.every(id => s.players.some(p => p.id === id))
-      && Array.isArray(g.scores) && g.scores.length === ROUNDS && g.scores.every(row => Array.isArray(row) && row.length === g.players.length && row.every(entry)));
+    && s.games.every(g => text(g?.id) && Object.hasOwn(GAMES, g.game) && Number.isFinite(g.startedAt)
+      && Array.isArray(g.players) && g.players.length > 1 && g.players.every(id => s.players.some(p => p.id === id)) && GAMES[g.game].valid(g));
   if (!ok) throw new Error('That is not a Game Scores backup, or it is damaged. Nothing was changed.');
   return s;
 }
@@ -203,16 +241,19 @@ async function updateNow() {
 }
 
 // ---------- pages ----------
-const gameList = games => h('ul', {}, [...games].reverse().map(g => h('li', {}, h('div', { class: 'grow' }, isDone(g) ? winText(g) : `Round ${currentRound(g) + 1} of ${ROUNDS}`, h('small', {}, about(g))), btn(isDone(g) ? 'See scores' : 'Continue', () => goTo(isDone(g) ? 'History' : 'Scores', g.id), !isDone(g) && 'go'), btn('Delete', () => deleteGame(g), 'bad', { 'aria-label': `Delete ${about(g)}` }))));
+const gameList = games => h('ul', {}, [...games].reverse().map(g => h('li', {}, h('div', { class: 'grow' }, isDone(g) ? winText(g) : GAMES[g.game].status(g), h('small', {}, about(g))), btn(isDone(g) ? 'See scores' : 'Continue', () => goTo(isDone(g) ? 'History' : 'Scores', g.id), !isDone(g) && 'go'), btn('Delete', () => deleteGame(g), 'bad', { 'aria-label': `Delete ${about(g)}` }))));
+function winBoard(game) {
+  const { name } = GAMES[game], done = S.games.filter(g => g.game === game && isDone(g));
+  const board = S.players.map(p => ({ name: p.name, wins: done.filter(g => leaders(g).some(i => g.players[i] === p.id)).length, played: done.filter(g => g.players.includes(p.id)).length })).filter(x => x.played).sort((a, b) => b.wins - a.wins || a.played - b.played);
+  return h('div', { class: 'panel' }, h('div', { class: 'row top' }, h('h2', { class: 'grow' }, `Total wins: ${name}`), btn('New game', () => newGame(game), 'go', { 'aria-label': `New ${name} game` })), board.length ? h('table', { class: 'board' }, h('thead', {}, h('tr', {}, ['Player', 'Wins', 'Games played'].map(t => h('th', { scope: 'col' }, t)))),
+      h('tbody', {}, board.map(x => h('tr', { class: x.wins > 0 && x.wins === board[0].wins && 'win' }, h('th', { scope: 'row' }, x.name), h('td', {}, String(x.wins)), h('td', {}, String(x.played))))))
+      : h('p', { class: 'soft' }, 'Wins show up here after your first finished game.'));
+}
 const PAGES = {
   Scores() {
-    const done = S.games.filter(isDone), going = S.games.filter(g => !isDone(g));
-    const board = S.players.map(p => ({ name: p.name, wins: done.filter(g => leaders(g).some(i => g.players[i] === p.id)).length, played: done.filter(g => g.players.includes(p.id)).length })).filter(x => x.played).sort((a, b) => b.wins - a.wins || a.played - b.played);
-    return [h('div', { class: 'row top' }, h('h1', {}, 'Game Scores'), btn('New Five Crowns game', newGame, 'go')),
-      going.length > 0 && h('div', { class: 'panel' }, h('h2', {}, 'Still playing'), gameList(going)),
-      h('div', { class: 'panel' }, h('h2', {}, 'Total wins: Five Crowns'), board.length ? h('table', { class: 'board' }, h('thead', {}, h('tr', {}, ['Player', 'Wins', 'Games played'].map(t => h('th', { scope: 'col' }, t)))),
-        h('tbody', {}, board.map(x => h('tr', { class: x.wins > 0 && x.wins === board[0].wins && 'win' }, h('th', { scope: 'row' }, x.name), h('td', {}, String(x.wins)), h('td', {}, String(x.played))))))
-        : h('p', { class: 'soft' }, 'Wins show up here after your first finished game.'))];
+    const going = S.games.filter(g => !isDone(g));
+    return [h('div', { class: 'row top' }, h('h1', {}, 'Game Scores')),
+      going.length > 0 && h('div', { class: 'panel' }, h('h2', {}, 'Still playing'), gameList(going)), ...Object.keys(GAMES).map(winBoard)];
   },
   Players() {
     const edit = p => { const name = nameBox(p?.name); popup(p ? 'Change name' : 'Add a player', name, [['Save', () => addPlayer(name.value, p?.id), 'go']]); };
@@ -237,7 +278,7 @@ const PAGES = {
 };
 function render() {
   const g = S.games.find(g => g.id === openGame);
-  document.querySelector('main').replaceChildren(...(g ? gamePage(g) : PAGES[tab]()).filter(Boolean));
+  document.querySelector('main').replaceChildren(...(g ? GAMES[g.game].page(g) : PAGES[tab]()).filter(Boolean));
   document.querySelector('nav').replaceChildren(...Object.keys(PAGES).map(p => h('button', { type: 'button', 'aria-current': p === tab && 'page', onclick: () => goTo(p) }, p)));
 }
 

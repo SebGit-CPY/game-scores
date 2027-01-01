@@ -82,7 +82,7 @@ const shots = process.argv[2], read = f => fs.readFileSync(path.join(__dirname, 
   }
   assert.deepEqual(await totals(), ['20 ★', '81', '120']); // Bo 25+20+9×4, Cy 20+10×8+20 in round 8
   await p.getByText('Ann won with 20 points').waitFor();
-  const board = async () => (await p.locator('.board tbody tr').allInnerTexts()).map(t => t.replace(/\s+/g, ' '));
+  const board = async (n = 0) => (await p.locator('.board').nth(n).locator('tbody tr').allInnerTexts()).map(t => t.replace(/\s+/g, ' '));
   await page('Scores'); assert.deepEqual(await board(), ['Ann 1 1', '<b>Bo</b> 0 1', 'Cy 0 1']);
 
   // A tie gives both a win, and last time's players are already ticked
@@ -109,6 +109,22 @@ const shots = process.argv[2], read = f => fs.readFileSync(path.join(__dirname, 
   await page('Backup'); await give(saved); await tap('Replace everything', box()); await closed();
   await page('Scores'); assert.equal((await board()).length, 3); assert.equal((await board())[0], 'Ann 2 2');
 
+  // Joker Rummy: first to 7 wins, a wrong tap can be taken back, and it has its own board
+  await tap('New Joker Rummy game'); await box().getByLabel('Cy').check(); await tap('Start', box()); await closed();
+  const pts = () => p.locator('.points').allInnerTexts();
+  assert(await p.getByRole('button', { name: 'One less for Ann' }).isDisabled());
+  for (const n of ['Ann', 'Bo', 'Bo', 'Bo', 'Cy']) await tap(`One more for ${n}`);
+  await tap('One less for Bo'); assert.deepEqual(await pts(), ['1', '2 ★', '1']);
+  await p.reload(); await tap('Continue'); assert.deepEqual(await pts(), ['1', '2 ★', '1']);
+  for (let i = 0; i < 5; i++) await tap('One more for Bo');
+  await p.getByText('Bo won with 7 points').waitFor(); assert(await p.getByRole('button', { name: 'One more for Bo' }).isDisabled());
+  await tap('One less for Bo'); await p.getByText('Bo won with').waitFor({ state: 'detached' }); await tap('One more for Bo');
+  for (let i = 0; i < 6; i++) await tap('One more for Ann');
+  await p.getByText('Ann and Bo tied with 7 points').waitFor();
+  await page('Scores'); assert.deepEqual(await board(1), ['Ann 1 1', 'Bo 1 1', 'Cy 0 1']); assert.equal((await board())[0], 'Ann 2 2');
+  await page('Backup'); const [both] = await Promise.all([p.waitForEvent('download'), tap('Save a backup')]);
+  await give(fs.readFileSync(await both.path(), 'utf8')); await box().getByText('3 players and 3 games').waitFor(); await tap('Replace everything', box()); await closed();
+
   // Seven players fit on an upright iPad, and the score window needs no scrolling
   await page('Scores'); await tap('New Five Crowns game'); await box().getByLabel('Cy').check();
   for (const n of ['Dee', 'Eli', 'Fay', 'Gus']) await add(n);
@@ -132,8 +148,9 @@ const shots = process.argv[2], read = f => fs.readFileSync(path.join(__dirname, 
   await page('Backup'); await Promise.all([p.waitForEvent('load'), tap('Check for updates')]); assert.equal(await p.locator('#update').count(), 0);
 
   if (shots) { // made-up game for pictures
-    await p.evaluate(() => { change(s => { s.games = s.games.slice(0, 2); const g = structuredClone(s.games[0]); g.id = 'pic'; g.scores = g.scores.map((_, r) => r < 5 ? [[12, 0, 31], [0, 18, 24], [27, 40, 0], [0, 9, 33], [16, 0, 21]][r].map(typed => ({ typed })) : [null, null, null]); s.games.push(g); }); goTo('Scores'); });
+    await p.evaluate(() => { change(s => { s.games = s.games.slice(0, 3); const g = structuredClone(s.games[0]); g.id = 'pic'; g.scores = g.scores.map((_, r) => r < 5 ? [[12, 0, 31], [0, 18, 24], [27, 40, 0], [0, 9, 33], [16, 0, 21]][r].map(typed => ({ typed })) : [null, null, null]); s.games.push(g); }); goTo('Scores'); });
     await shot('board'); await page('Backup'); await shot('backup'); await page('Scores'); await tap('Continue'); await shot('game');
+    await p.evaluate(() => { const g = S.games.find(g => g.game === 'joker-rummy'); change(s => { Object.assign(s.games.find(x => x.id === g.id), { points: [4, 2, 3] }); }); goTo('Scores', g.id); }); await shot('joker');
   }
   assert.deepEqual(errors, []);
   await browser.close(); server.close(); console.log('All passed');
