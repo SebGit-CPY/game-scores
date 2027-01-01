@@ -17,6 +17,10 @@ A score keeper for family card and board games, used by one person on an iPad. F
 
 **Mexican Train (usual printed rules):** the biggest domino (9, 12 or 15) is chosen at the start and sets the number of rounds. Dots left in hand count, and the double blank is 50. Dominoes are tapped in by their two ends, or the total is typed. Lowest total wins.
 
+**Farkle (usual printed rules):** the list of turns is what is saved, and tapping one fixes it. Each turn is added up by tapping the scoring dice, or the total is typed. The app works out who is next from who has waited longest. When someone reaches 10,000, everyone else gets one last turn, then the highest total wins. The 500 needed to get on the board is in the rules but not enforced.
+
+**Phase 10 (usual printed rules):** each round saves the cards left and whether the phase was finished. A new round is added until someone finishes Phase 10. Most phases wins, then the lowest total.
+
 **Decisions**
 - Tap a card once for each copy held. Never more cards than were dealt, 10 of a rank or 6 jokers (two decks).
 - A typed total can be used instead. "Went out" scores 0.

@@ -4,6 +4,66 @@ const assert = require('assert'), fs = require('fs'), path = require('path');
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
 const shots = process.argv[2], read = f => fs.readFileSync(path.join(__dirname, f), 'utf8');
 
+const helpers = p => {
+  const box = () => p.locator('dialog').last();
+  const tap = (name, scope = p) => scope.getByRole('button', { name, exact: true }).click();
+  const card = async (...names) => { for (const n of names) await box().locator('.add').filter({ hasText: new RegExp(`^${n}( ×\\d+)?(WILD|\\d+ points)`) }).click(); };
+  const title = t => box().getByRole('heading', { name: t, exact: true }).waitFor();
+  const closed = () => p.locator('dialog').waitFor({ state: 'detached' });
+  const totals = () => p.locator('tfoot td').allInnerTexts();
+  const shot = async n => shots && p.screenshot({ path: path.join(shots, n + '.png') });
+  const page = n => tap(n, p.locator('nav'));
+  return { box, tap, card, title, closed, totals, shot, page };
+};
+
+// Farkle and Phase 10, in their own window so they can run at the same time as the rest.
+async function newerGames(ctx, url, errors) {
+  const p = await ctx.newPage(); p.setDefaultTimeout(6000); p.on('pageerror', e => errors.push(e.message)); p.on('console', m => m.type() === 'error' && errors.push(m.text()));
+  await p.goto(url); const { box, tap, card, title, closed, totals, shot, page } = helpers(p);
+  const begin = async (game, names) => { await p.evaluate(([game, names]) => change(s => { s.players = names.map(name => ({ id: name, name })); s.games.push({ id: game, game, startedAt: 1, players: names, ...GAMES[game].start(names) }); }), [game, names]); await p.evaluate(id => goTo('Scores', id), game); };
+  const wins = name => p.locator('.panel').filter({ hasText: `Total wins: ${name}` }).locator('tbody tr').allInnerTexts().then(r => r.map(t => t.replace(/\s+/g, ' ')));
+  const type = async n => { await box().getByLabel('Or type the total').fill(String(n)); await tap('Save', box()); await closed(); };
+  const check = g => p.evaluate(g => GAMES[g.game].valid(g), g), saved = id => p.evaluate(id => S.games.find(g => g.id === id), id);
+
+  // Farkle: dice are added up, the order is learned, and turns can be fixed
+  await begin('farkle', ['Ann', 'Bo', 'Cy']); const scores = () => p.locator('.pegscore').allInnerTexts();
+  await tap('End game early'); await p.getByText('Nobody has a score yet').waitFor();
+  await tap('Add turn for Bo'); await title('Bo: this turn'); await tap('Save', box()); await box().getByText('or tap Farkle').waitFor();
+  await tap('Add one Three 1s', box()); await tap('Add one Single 5', box()); await tap('Add one Single 5', box()); await tap('Add one Two triplets', box()); await box().getByText('= 2900').waitFor(); await shot('farkle-turn');
+  for (const size of [{ width: 1080, height: 810 }, { width: 810, height: 1080 }]) { await p.setViewportSize(size); assert(await box().evaluate(d => d.scrollHeight <= d.clientHeight && d.scrollWidth <= d.clientWidth), `Farkle window scrolls at ${size.width} wide`); }
+  await tap('Save', box()); await closed(); await p.getByText('Who is rolling?').waitFor();
+  await tap('Add turn for Cy'); await tap('Farkle: 0', box()); await closed(); await p.getByText('Ann is next').waitFor(); await tap('End game early'); await p.getByText('Finish this time round the table').waitFor();
+  await tap('Score Ann'); await box().getByLabel('Or type the total').fill('525'); await tap('Save', box()); await box().getByText('end in 00 or 50').waitFor(); await type(550);
+  await p.getByText('Bo is next').waitFor(); assert.deepEqual(await scores(), ['550', '2,900 ★', '0']);
+  await tap('Cy, turn 1: 0'); await title('Cy: fix a turn'); await type(600); assert.deepEqual(await scores(), ['550', '2,900 ★', '600']);
+  await tap('Undo Ann 550'); assert.deepEqual(await scores(), ['0', '2,900 ★', '600']); await tap('Score Ann'); await type(550); await shot('farkle');
+  // Reaching 10,000 gives everyone else one last turn, and they can still win
+  await tap('Score Bo'); await type(7100); await p.getByText('Bo reached 10,000').waitFor(); await p.getByText('Cy is next').waitFor(); assert(await p.getByRole('button', { name: 'Add turn for Bo' }).isDisabled());
+  await tap('Score Cy'); await type(9500); await p.getByText('Ann is next').waitFor(); assert(await p.getByRole('button', { name: 'Add turn for Cy' }).isDisabled());
+  await tap('Score Ann'); await tap('Farkle: 0', box()); await closed(); await p.getByText('Cy won with 10,100 points').waitFor();
+  await page('Scores'); assert.deepEqual(await wins('Farkle'), ['Cy 1 1', 'Ann 0 1', 'Bo 0 1']);
+  const turns = await saved('farkle'); assert(await check(turns)); for (const bad of [[3, 50], [0, 75], [0, -50], [0]]) assert(!await check({ ...turns, moves: [bad] }), `Farkle took ${bad}`);
+
+  // Phase 10: the phase has to be answered, going out finishes it, and rounds are added as needed
+  await begin('phase-10', ['Ann', 'Bo']); await p.getByText('2 sets of 3').first().waitFor();
+  await tap('Score round 1'); await title('Ann: round 1'); await card('1 to 9', '1 to 9', 'Wild', 'Skip'); await box().getByText('5 + 5 + 15 + 25 = 50').waitFor(); await tap('Save', box()); await box().getByText('Tap Yes or No').waitFor();
+  await tap('No', box()); await shot('phase-turn'); await tap('Save', box()); await title('Bo: round 1'); await tap('Went out: 0', box()); await closed();
+  assert.deepEqual(await totals(), ['0', '1', '50', '0 ★']); await p.getByText('1 set of 3 and 1 run of 4').waitFor(); assert.equal(await p.locator('tbody tr').count(), 2);
+  await tap('Ann, round 1: 50'); await tap('Yes', box()); await tap('Save', box()); await closed(); assert.deepEqual(await totals(), ['1', '1', '50', '0 ★']);
+  await tap('Ann, round 1: 50, phase finished'); await tap('Erase score', box()); await closed(); assert.equal(await p.locator('tbody tr').count(), 1);
+  await tap('Score round 1'); await tap('Yes', box()); await type(50);
+  await p.evaluate(() => { for (let r = 1; r < 9; r++) { saveRound('phase-10', r, 0, { typed: 10, phase: true }); document.querySelectorAll('dialog[open]').forEach(d => d.close()); saveRound('phase-10', r, 1, { typed: 0, phase: r !== 4 }); } }); await closed();
+  assert.deepEqual(await totals(), ['9', '8', '130 ★', '0']); await shot('phase');
+  // Ann finishes Phase 10 and wins, although Bo has far fewer points
+  await tap('Score round 10'); await box().getByText('Did Ann finish Phase 10?').waitFor(); await tap('Went out: 0', box()); await title('Bo: round 10'); await tap('Yes', box()); await type(5);
+  await p.getByText('Ann won with 130 points').waitFor(); assert.equal(await p.locator('tbody tr').count(), 10); await page('Scores'); assert.deepEqual(await wins('Phase 10'), ['Ann 1 1', 'Bo 0 1']);
+  // Two players finishing in the same round: the lower score wins. Undoing the last phase brings the game back.
+  const both = await saved('phase-10'); assert(await check(both)); both.scores[4][1].phase = true; assert.deepEqual(await p.evaluate(g => leaders(g), both), [1]);
+  await p.evaluate(() => saveRound('phase-10', 9, 0, { typed: 30, phase: false })); await p.evaluate(() => goTo('Scores', 'phase-10')); await p.getByRole('heading', { name: 'Round 11' }).waitFor();
+  assert(!await check({ ...both, scores: [[{ typed: 5 }, null]] })); assert(!await check({ ...both, scores: [] })); assert(!await check({ ...both, scores: both.scores.slice(0, 3) }));
+  await ctx.close();
+}
+
 (async () => {
   assert.equal(read('sw.js').match(/'game-scores-(\d+)'/)[1], read('app.js').match(/VERSION = (\d+)/)[1], 'version numbers differ');
   let newer = 0, down = false;
@@ -19,15 +79,10 @@ const shots = process.argv[2], read = f => fs.readFileSync(path.join(__dirname, 
   const browser = await chromium.launch(), ctx = await browser.newContext({ viewport: { width: 810, height: 1080 }, hasTouch: true, deviceScaleFactor: shots ? 2 : 1 });
   const errors = [], p = await ctx.newPage(); p.setDefaultTimeout(6000);
   p.on('pageerror', e => errors.push(e.message)); p.on('console', m => m.type() === 'error' && errors.push(m.text()));
+  const others = newerGames(await browser.newContext({ viewport: { width: 810, height: 1080 }, hasTouch: true, serviceWorkers: 'block', deviceScaleFactor: shots ? 2 : 1 }), url, errors);
+  others.catch(() => {}); // reported at the end
   await p.goto(url);
-  const box = () => p.locator('dialog').last();
-  const tap = (name, scope = p) => scope.getByRole('button', { name, exact: true }).click();
-  const card = async (...names) => { for (const n of names) await box().locator('.add').filter({ hasText: new RegExp(`^${n}( ×\\d+)?(WILD|\\d+ points)`) }).click(); };
-  const title = t => box().getByRole('heading', { name: t, exact: true }).waitFor();
-  const closed = () => p.locator('dialog').waitFor({ state: 'detached' });
-  const totals = () => p.locator('tfoot td').allInnerTexts();
-  const shot = async n => shots && p.screenshot({ path: path.join(shots, n + '.png') });
-  const page = n => tap(n, p.locator('nav'));
+  const { box, tap, card, title, closed, totals, shot, page } = helpers(p);
 
   // The rules: wild is 20 only in its own round, jokers are always 50
   assert.deepEqual(await p.evaluate(() => [worth(5, 5), worth(5, 4), worth(11, 0), worth(8, 0), worth(10, 0), worth(10, 10), dealt(0), dealt(10)]), [20, 8, 50, 11, 13, 20, 3, 13]);
@@ -269,6 +324,7 @@ const shots = process.argv[2], read = f => fs.readFileSync(path.join(__dirname, 
     await shot('board'); await page('Backup'); await shot('backup'); await page('Scores'); await tap('Continue'); await shot('game');
     await p.evaluate(() => { const g = S.games.find(g => g.game === 'joker-rummy'); change(s => { Object.assign(s.games.find(x => x.id === g.id), { points: [4, 2, 3] }); }); goTo('Scores', g.id); }); await shot('joker');
   }
+  await others;
   assert.deepEqual(errors, []);
   await browser.close(); server.close(); console.log('All passed');
 })().catch(e => { console.error(e); process.exit(1); });

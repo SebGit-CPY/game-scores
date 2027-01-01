@@ -1,4 +1,4 @@
-const VERSION = 14; // same number as in sw.js
+const VERSION = 15; // same number as in sw.js
 const KEY = 'game-scores';
 
 // ---------- Five Crowns rules ----------
@@ -23,6 +23,38 @@ const SETS = [9, 12, 15], biggest = g => g.scores.length - 1, doubleName = n => 
 const tilePoints = ([a, b]) => a + b || 50; // only the double blank adds up to 0
 const trainPoints = entry => entry.typed ?? entry.tiles.reduce((t, tile) => t + tilePoints(tile), 0);
 const isTrainEntry = big => x => x === null || (x && (whole(x.typed) || (x.typed == null && Array.isArray(x.tiles) && x.tiles.every(t => Array.isArray(t) && t.length === 2 && t.every(n => whole(n) && n <= big)))));
+
+// ---------- Phase 10 rules ----------
+const PHASES = ['2 sets of 3', '1 set of 3 and 1 run of 4', '1 set of 4 and 1 run of 4', '1 run of 7', '1 run of 8', '1 run of 9', '2 sets of 4', '7 cards of one color', '1 set of 5 and 1 set of 2', '1 set of 5 and 1 set of 3'];
+const PHASE_CARDS = [{ name: '1 to 9', worth: 5, copies: 72 }, { name: '10 to 12', worth: 10, copies: 24 }, { name: 'Skip', worth: 15, copies: 4 }, { name: 'Wild', worth: 25, copies: 8 }];
+const phasePoints = x => x.typed ?? x.cards.reduce((t, n, card) => t + n * PHASE_CARDS[card].worth, 0);
+// Phases finished before the given round, or in the whole game. Stops at the last phase, so there is always a name to show.
+const phasesDone = (g, p, round) => Math.min(round == null ? PHASES.length : PHASES.length - 1, g.scores.slice(0, round).filter(row => row[p]?.phase).length);
+const phaseWon = g => g.players.some((_, p) => phasesDone(g, p) === PHASES.length);
+// Nobody knows how many rounds there will be, so an empty one is added each time until someone finishes Phase 10.
+function growRounds(g) {
+  while (g.scores.length > 1 && g.scores.at(-1).every(x => x === null)) g.scores.pop();
+  if (!g.scores.at(-1).includes(null) && !phaseWon(g)) g.scores.push(g.players.map(() => null));
+}
+
+// ---------- Farkle rules ----------
+// moves lists every turn as [player, points]. A Farkle is a turn with 0.
+const FARKLE_GOAL = 10000;
+const FARKLE_DICE = [['Single 1', 100], ['Single 5', 50], ['Three 1s', 300], ['Three 2s', 200], ['Three 3s', 300], ['Three 4s', 400], ['Three 5s', 500], ['Three 6s', 600],
+  ['4 of a kind', 1000], ['5 of a kind', 2000], ['6 of a kind', 3000], ['1 to 6', 1500], ['3 pairs', 1500], ['4 of a kind + a pair', 1500], ['Two triplets', 2500]];
+const farkleTotal = (g, p) => g.moves.reduce((t, [who, n]) => t + (who === p ? n : 0), 0);
+// The turn that first reached the goal, or -1.
+function goalTurn(g) {
+  const sums = g.players.map(() => 0);
+  return g.moves.findIndex(([p, n]) => (sums[p] += n) >= FARKLE_GOAL);
+}
+// Once someone reaches the goal, everyone else gets one more turn.
+const hadLastTurn = (g, p) => { const at = goalTurn(g); return at >= 0 && g.moves.slice(at).some(m => m[0] === p); };
+// Whoever has waited longest. Null until the order round the table is known.
+function nextUp(g) {
+  const waited = g.players.map((_, p) => ({ p, at: g.moves.findLastIndex(m => m[0] === p) })).filter(x => !hadLastTurn(g, x.p)).sort((a, b) => a.at - b.at);
+  return waited.length && waited[1]?.at !== -1 ? waited[0].p : null;
+}
 
 // ---------- Yahtzee rules ----------
 // The 13 boxes in card order. choices: every score the box can hold. same: how many dice must match, for boxes that add up all five.
@@ -66,7 +98,7 @@ function skunkText(g) {
 
 // ---------- every game ----------
 const whole = n => Number.isInteger(n) && n >= 0;
-const isEntry = x => x === null || (x && (whole(x.typed) || (x.typed == null && Array.isArray(x.cards) && x.cards.length === CARDS.length && x.cards.every(whole))));
+const isEntry = tiles => x => x === null || (x && (whole(x.typed) || (x.typed == null && Array.isArray(x.cards) && x.cards.length === tiles && x.cards.every(whole))));
 const RULES = {
   'five-crowns': {
     'Goal': ['Have the lowest total after 11 rounds.'],
@@ -161,6 +193,42 @@ const RULES = {
       'The double blank counts as 50.',
     ],
   },
+  'farkle': {
+    'Goal': ['Be the player with the most points after someone reaches 10,000.'],
+    'Your turn': [
+      'Roll all 6 dice. After each roll, set aside at least one die that scores.',
+      'Then stop and keep your points, or roll the dice you have left to try for more.',
+      'If a roll has nothing that scores, that is a Farkle. You lose the points from this turn and your turn is over.',
+      'If all 6 dice score, you can pick them all up and keep rolling, adding to the same turn.',
+      'Dice only count together if they came from the same roll.',
+      'To get on the board, your first score has to be at least 500 in one turn.',
+    ],
+    'What scores': [
+      'Each 1 is 100. Each 5 is 50.',
+      'Three 1s are 300, three 2s 200, three 3s 300, three 4s 400, three 5s 500 and three 6s 600.',
+      'Four of a kind is 1,000, five of a kind 2,000 and six of a kind 3,000.',
+      '1 to 6 in a row is 1,500. Three pairs are 1,500. Four of a kind with a pair is 1,500. Two sets of three are 2,500.',
+    ],
+    'Ending the game': ['When someone reaches 10,000, everyone else gets one last turn to beat them. The highest total wins.'],
+  },
+  'phase-10': {
+    'Goal': ['Be the first to finish all 10 phases. If two players finish Phase 10 in the same round, the lower score wins.'],
+    'The 10 phases': PHASES.map((text, i) => `Phase ${i + 1}: ${text}.`),
+    'Words to know': [
+      'A set is cards with the same number. A run is cards in number order. Colors only matter in Phase 8.',
+      'A Wild can stand for any number or color. A Skip makes another player miss a turn and cannot be part of a phase.',
+    ],
+    'Your turn': [
+      'Everyone gets 10 cards. Draw one from the deck or the discard pile, and end your turn by discarding one.',
+      'When you have your whole phase, put it down in front of you. You can only put down one phase in a round.',
+      'After that, you can add your other cards to any phase on the table, yours or someone else\'s.',
+      'The round ends when someone gets rid of all their cards.',
+    ],
+    'Scoring': [
+      'Count the cards left in your hand: 1 to 9 are 5 points each, 10 to 12 are 10, a Skip is 15 and a Wild is 25. Going out scores 0.',
+      'If you put your phase down, you go on to the next one. If not, you try the same phase again.',
+    ],
+  },
   'joker-rummy': {
     'Goal': ['Be the first to complete 5 orange cards (the rule card calls them program cards). In this app you can pick a different number when you start a game.'],
     'Setting up': [
@@ -224,14 +292,14 @@ const RULES = {
     ],
   },
 };
-// start: what a new game holds. option: a question asked when it starts, and how to read the answer from last time. best: which score wins. valid: checks a game from a backup.
+// rank: decides the winner when that is not simply the score. grow: tidies the rounds after a change. start: what a new game holds. option: a question asked when it starts, and how to read the answer from last time. best: which score wins. valid: checks a game from a backup.
 const GAMES = {
   'five-crowns': {
     name: 'Five Crowns', max: 7, best: Math.min, score: total, page: roundsPage,
     entry: points, scoreRound: scoreHand, column: 'Wild', row: (g, r) => CARDS[r] + 's', hint: (g, r) => `Deal ${dealt(r)} cards. ${wilds(r)}.`,
     start: players => ({ scores: Array.from({ length: ROUNDS }, () => players.map(() => null)) }),
     done: g => currentRound(g) < 0, status: g => `Round ${currentRound(g) + 1} of ${ROUNDS}`,
-    valid: g => Array.isArray(g.scores) && g.scores.length === ROUNDS && g.scores.every(row => Array.isArray(row) && row.length === g.players.length && row.every(isEntry)),
+    valid: g => Array.isArray(g.scores) && g.scores.length === ROUNDS && g.scores.every(row => Array.isArray(row) && row.length === g.players.length && row.every(isEntry(CARDS.length))),
   },
   'joker-rummy': {
     name: 'Jok-R-ummy', max: 8,
@@ -265,11 +333,27 @@ const GAMES = {
     done: g => currentRound(g) < 0, status: g => `Round ${currentRound(g) + 1} of ${g.scores.length}`,
     valid: g => Array.isArray(g.scores) && SETS.includes(biggest(g)) && g.scores.every(row => Array.isArray(row) && row.length === g.players.length && row.every(isTrainEntry(biggest(g)))),
   },
+  'farkle': {
+    name: 'Farkle', max: 8, best: Math.max, score: farkleTotal, page: farklePage,
+    start: () => ({ moves: [] }),
+    done: g => g.players.every((_, p) => hadLastTurn(g, p)), status: () => `First to ${FARKLE_GOAL.toLocaleString()}`,
+    valid: g => Array.isArray(g.moves) && g.moves.every(m => Array.isArray(m) && m.length === 2 && whole(m[0]) && m[0] < g.players.length && whole(m[1]) && m[1] % 50 === 0),
+  },
+  'phase-10': {
+    name: 'Phase 10', max: 6, best: Math.max, rank: (g, p) => phasesDone(g, p) * 1e6 - total(g, p), score: total, page: roundsPage,
+    entry: phasePoints, scoreRound: scorePhase, column: 'Round', row: (g, r) => String(r + 1), grow: growRounds,
+    hint: g => g.players.map((id, p) => { const at = phasesDone(g, p); return h('div', {}, h('b', {}, `${nameOf(id)}: Phase ${at + 1}. `), PHASES[at]); }),
+    foot: ['Phases done', phasesDone], tip: 'Most phases finished wins, then the lowest total. ✓ means the phase was finished in that round. Tap a score to fix it.',
+    start: players => ({ scores: [players.map(() => null)] }),
+    done: g => currentRound(g) < 0, status: g => `Round ${currentRound(g) + 1}`,
+    valid: g => Array.isArray(g.scores) && g.scores.length > 0 && g.scores.every(row => Array.isArray(row) && row.length === g.players.length && row.every(x => isEntry(PHASE_CARDS.length)(x) && (x === null || typeof x.phase === 'boolean')))
+      && (currentRound(g) >= 0 || phaseWon(g)),
+  },
 };
 const isDone = g => !!g.ended || GAMES[g.game].done(g);
 // Player numbers with the best score, so a tie gives more than one.
 function leaders(g) {
-  const { score, best } = GAMES[g.game], scores = g.players.map((_, p) => score(g, p)), top = best(...scores);
+  const { score, best, rank = score } = GAMES[g.game], scores = g.players.map((_, p) => rank(g, p)), top = best(...scores);
   return scores.flatMap((t, p) => t === top ? [p] : []);
 }
 
@@ -324,7 +408,7 @@ const list = names => names.length < 2 ? names.join('') : `${names.slice(0, -1).
 const winPanel = (g, hint) => h('div', { class: 'panel win' }, h('h2', {}, resultText(g)), g.ended ? `Ended early. ${hint}` : hint);
 const resultText = g => GAMES[g.game].noPoints?.(g) ? winText(g) : `${winText(g)} with ${count(GAMES[g.game].score(g, leaders(g)[0]), 'point')}`;
 const winText = g => { const w = leaders(g).map(p => nameOf(g.players[p])); return w.length > 1 ? `${list(w)} tied` : `${w[0]} won`; };
-const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const count = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
 const goTo = (name, game = null) => { tab = name; openGame = game; render(); scrollTo(0, 0); };
 
 // ---------- playing ----------
@@ -349,15 +433,16 @@ function newGame(game) {
 
 // Saves one player's round, then goes on to the next player who has no score yet.
 function saveRound(id, round, p, entry) {
-  change(s => { gameIn(s, id).scores[round][p] = entry; });
+  change(s => { const x = gameIn(s, id); x.scores[round][p] = entry; GAMES[x.game].grow?.(x); });
+  if (!entry) return;
   const g = gameIn(S, id), next = g.scores[round].indexOf(null);
-  if (entry && next >= 0) GAMES[g.game].scoreRound(id, round, next); // keep going round the table
+  if (next >= 0) GAMES[g.game].scoreRound(id, round, next); // keep going round the table
 }
 // The buttons under a round's score window. read gives the entry, or throws to say what is missing.
-function roundActions(id, round, p, read) {
+function roundActions(id, round, p, read, out = { typed: 0 }) {
   const g = gameIn(S, id), old = g.scores[round][p];
   return [['Save', () => saveRound(id, round, p, read()), 'go'],
-    ['Went out: 0', () => saveRound(id, round, p, { typed: 0 })],
+    ['Went out: 0', () => saveRound(id, round, p, out)],
     !old && p > 0 && [`Back to ${nameOf(g.players[p - 1])}`, () => GAMES[g.game].scoreRound(id, round, p - 1)],
     old && ['Erase score', () => saveRound(id, round, p, null), 'bad']].filter(Boolean);
 }
@@ -407,14 +492,14 @@ function scoreTrain(id, round, p) {
       return { tiles };
     }));
 }
-function scoreHand(id, round, p) {
-  const g = gameIn(S, id), old = g.scores[round][p], cards = old?.cards ? [...old.cards] : CARDS.map(() => 0), most = dealt(round) * 50;
-  const held = () => cards.reduce((a, b) => a + b, 0);
+// Tiles to tap once for each copy, or a typed total. read gives { cards } or { typed }, or throws to say what is missing.
+function pickTiles({ names, worth, copies, limit, most, wild, empty, missing, cls = '' }, old) {
+  const cards = old?.cards ? [...old.cards] : names.map(() => 0), held = () => sumOf(cards);
   const typed = totalBox(old, () => { cards.fill(0); show(); });
   const sum = h('p', { class: 'sum', role: 'status' });
   const tap = (card, by) => { cards[card] += by; typed.value = ''; show(); };
-  const tiles = CARDS.map((name, card) => {
-    const label = h('span'), add = h('button', { type: 'button', class: 'add', onclick: () => tap(card, 1) }, label, h('small', {}, card === round ? 'WILD · 20' : `${worth(card, round)} points`));
+  const tiles = names.map((name, card) => {
+    const label = h('span'), add = h('button', { type: 'button', class: 'add', onclick: () => tap(card, 1) }, label, h('small', {}, card === wild ? `WILD · ${worth(card)}` : `${worth(card)} points`));
     const less = h('button', { type: 'button', class: 'less', 'aria-label': `Remove one ${name}`, onclick: () => tap(card, -1) }, '−');
     const more = h('button', { type: 'button', class: 'more', 'aria-label': `Add one ${name}`, onclick: () => tap(card, 1) }, '+');
     return { card, name, label, add, less, more, box: h('div', { class: 'card' }, add, h('div', { class: 'pm' }, less, more)) };
@@ -424,21 +509,48 @@ function scoreHand(id, round, p) {
     for (const { card, name, label, add, less, more, box } of tiles) {
       const n = cards[card];
       label.textContent = n ? `${name} ×${n}` : name;
-      add.disabled = more.disabled = held() >= dealt(round) || n >= copies(card);
+      add.disabled = more.disabled = held() >= limit || n >= copies(card);
       less.disabled = !n;
-      box.className = `card${n ? ' has' : ''}${card === round ? ' wild' : ''}`;
+      box.className = `card${n ? ' has' : ''}${card === wild ? ' wild' : ''}`;
     }
     clear.disabled = !held() && !typed.value;
-    const parts = cards.flatMap((n, card) => Array(n).fill(worth(card, round)));
-    sum.textContent = typed.value.trim() ? `Total: ${typed.value.trim()}` : parts.length ? `${parts.length > 1 ? parts.join(' + ') + ' = ' : 'Total: '}${handPoints(cards, round)}` : 'Tap each card left in the hand.';
+    const parts = cards.flatMap((n, card) => Array(n).fill(worth(card)));
+    sum.textContent = typed.value.trim() ? `Total: ${typed.value.trim()}` : parts.length ? `${parts.length > 1 ? parts.join(' + ') + ' = ' : 'Total: '}${sumOf(parts)}` : empty;
   }
   show();
-  popup(`${nameOf(g.players[p])}: round ${round + 1}`, h('div', {}, h('p', {}, `${wilds(round)}. ${dealt(round)} cards were dealt.`), h('div', { class: 'cards' }, tiles.map(t => t.box)), h('div', { class: 'row sumrow' }, h('div', { class: 'grow' }, sum), clear), typed),
-    roundActions(id, round, p, () => {
+  return {
+    body: [h('div', { class: `cards ${cls}` }, tiles.map(t => t.box)), h('div', { class: 'row sumrow' }, h('div', { class: 'grow' }, sum), clear), typed],
+    read() {
       const total = readTotal(typed, most);
-      if (!total && !held()) throw new Error('Tap the cards left in the hand, or tap Went out.');
+      if (!total && !held()) throw new Error(missing);
       return total || { cards };
-    }));
+    },
+  };
+}
+function scoreHand(id, round, p) {
+  const g = gameIn(S, id), picker = pickTiles({
+    names: CARDS, worth: card => worth(card, round), copies, limit: dealt(round), most: dealt(round) * 50, wild: round,
+    empty: 'Tap each card left in the hand.', missing: 'Tap the cards left in the hand, or tap Went out.',
+  }, g.scores[round][p]);
+  popup(`${nameOf(g.players[p])}: round ${round + 1}`, h('div', {}, h('p', {}, `${wilds(round)}. ${dealt(round)} cards were dealt.`), picker.body), roundActions(id, round, p, picker.read));
+}
+// Phase 10: the cards left, and whether the phase was put down.
+function scorePhase(id, round, p) {
+  const g = gameIn(S, id), old = g.scores[round][p], name = nameOf(g.players[p]), at = phasesDone(g, p, round);
+  let phase = old?.phase ?? null;
+  const picker = pickTiles({
+    names: PHASE_CARDS.map(c => c.name), worth: card => PHASE_CARDS[card].worth, copies: card => PHASE_CARDS[card].copies, limit: 10, most: 250,
+    empty: 'Tap each card left in the hand.', missing: 'Tap the cards left in the hand, or tap Went out.',
+  }, old);
+  const answers = [[true, 'Yes'], [false, 'No']].map(([value, text]) => h('button', { type: 'button', 'aria-pressed': String(phase === value), onclick: e => {
+    phase = value; answers.forEach(b => b.setAttribute('aria-pressed', String(b === e.currentTarget)));
+  } }, text));
+  popup(`${name}: round ${round + 1}`, h('div', {}, h('div', { class: 'row phase', role: 'group', 'aria-label': 'Phase finished?' }, h('div', { class: 'grow' }, h('b', {}, `Did ${name} finish Phase ${at + 1}?`), h('br'), PHASES[at]), answers), picker.body),
+    roundActions(id, round, p, () => {
+      const entry = picker.read();
+      if (phase === null) throw new Error(`Tap Yes or No: did ${name} finish Phase ${at + 1}?`);
+      return { ...entry, phase };
+    }, { typed: 0, phase: true })); // nobody can go out without finishing their phase
 }
 
 const about = g => `${GAMES[g.game].name} · ${list(g.players.map(nameOf))} · ${showDate(g.startedAt)}`;
@@ -555,24 +667,49 @@ function yahtzeePage(g) {
     h('div', { class: 'row' }, endButton(g, !even && 'Finish this turn first, so everyone has filled the same number of boxes.'), btn('Delete this game', () => deleteGame(g), 'bad'))];
 }
 function roundsPage(g) {
-  const { name, column, row: rowName, hint, scoreRound } = GAMES[g.game], rounds = g.scores.length;
+  const { name, column, row: rowName, hint, scoreRound, status, foot, tip = 'Lowest total wins. Tap a score to fix it.' } = GAMES[g.game];
   const done = isDone(g), now = done ? -1 : currentRound(g), lead = leaders(g);
   // Totals are only fair to compare when everyone has played the same number of rounds.
   const even = done || (now > 0 && g.scores[now].every(x => x === null));
   const names = g.players.map(nameOf);
   return [h('div', { class: 'row top' }, h('h1', { class: 'grow' }, name), rulesButton(g), btn('Back', () => goTo(done ? 'History' : 'Scores'))),
     done ? winPanel(g, 'Saved in History. Tap any score to fix it.')
-      : h('div', { class: 'panel row' }, h('div', { class: 'grow' }, h('h2', {}, `Round ${now + 1} of ${rounds}`), hint(g, now)), btn(`Score round ${now + 1}`, () => scoreRound(g.id, now, g.scores[now].indexOf(null)), 'go')),
+      : h('div', { class: 'panel row' }, h('div', { class: 'grow' }, h('h2', {}, status(g)), hint(g, now)), btn(`Score round ${now + 1}`, () => scoreRound(g.id, now, g.scores[now].indexOf(null)), 'go')),
     h('div', { class: 'panel scroll' }, h('table', { class: 'sheet' },
       h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, column), names.map(n => h('th', { scope: 'col' }, n)))),
       h('tbody', {}, g.scores.map((row, r) => h('tr', { class: r === now && 'now' }, h('th', { scope: 'row' }, rowName(g, r)), row.map((x, p) => h('td', {},
-        btn(x ? String(GAMES[g.game].entry(x, r)) : '–', () => scoreRound(g.id, r, p), null, { disabled: !x && r !== now, 'aria-label': `${names[p]}, round ${r + 1}: ${x ? GAMES[g.game].entry(x, r) : 'no score'}` })))))),
-      h('tfoot', {}, h('tr', {}, h('th', { scope: 'row' }, 'Total'), names.map((_, p) => { const first = even && lead.includes(p); return h('td', { class: first && 'lead' }, `${total(g, p)}${first ? ' ★' : ''}`); }))))),
-    h('p', { class: 'soft' }, 'Lowest total wins. Tap a score to fix it.'),
+        btn(x ? `${GAMES[g.game].entry(x, r)}${x.phase ? ' ✓' : ''}` : '–', () => scoreRound(g.id, r, p), null, { disabled: !x && r !== now, 'aria-label': `${names[p]}, round ${r + 1}: ${x ? GAMES[g.game].entry(x, r) : 'no score'}${x?.phase ? ', phase finished' : ''}` })))))),
+      h('tfoot', {}, foot && h('tr', {}, h('th', { scope: 'row' }, foot[0]), names.map((_, p) => h('td', {}, String(foot[1](g, p))))), h('tr', {}, h('th', { scope: 'row' }, 'Total'), names.map((_, p) => { const first = even && lead.includes(p); return h('td', { class: first && 'lead' }, `${total(g, p)}${first ? ' ★' : ''}`); }))))),
+    h('p', { class: 'soft' }, tip),
     h('div', { class: 'row' }, endButton(g, !even && 'Finish scoring this round first, so everyone has played the same number.'), btn('Delete this game', () => deleteGame(g), 'bad'))];
 }
 
 // ---------- backup ----------
+// i: which turn to fix, or none for a new one.
+function scoreTurn(id, p, i) {
+  const g = gameIn(S, id), name = nameOf(g.players[p]);
+  const save = n => change(s => { const x = gameIn(s, id); if (i != null) x.moves[i] = [p, n]; else if (!isDone(x) && !hadLastTurn(x, p)) x.moves.push([p, n]); });
+  const picker = pickTiles({ names: FARKLE_DICE.map(d => d[0]), worth: d => FARKLE_DICE[d][1], copies: () => 99, limit: 99, most: 30000, cls: 'small', empty: 'Tap what was set aside, for the whole turn.', missing: 'Tap what was set aside, or tap Farkle.' }, i != null && { typed: g.moves[i][1] });
+  popup(`${name}: ${i == null ? 'this turn' : 'fix a turn'}`, h('div', {}, picker.body), [['Save', () => {
+    const { typed, cards } = picker.read(), n = typed ?? cards.reduce((t, k, d) => t + k * FARKLE_DICE[d][1], 0);
+    if (n % 50) throw new Error('Farkle scores always end in 00 or 50.');
+    save(n);
+  }, 'go'], ['Farkle: 0', () => save(0)], i != null && ['Remove this turn', () => change(s => { gameIn(s, id).moves.splice(i, 1); }), 'bad']].filter(Boolean));
+}
+function farklePage(g) {
+  const names = g.players.map(nameOf), done = isDone(g), lead = leaders(g), next = nextUp(g), last = g.moves.at(-1), at = goalTurn(g);
+  const turns = g.players.map((_, p) => g.moves.flatMap((m, i) => m[0] === p ? [{ i, n: m[1] }] : []));
+  const whyNot = !last ? 'Nobody has a score yet. You can delete the game instead.' : turns.some(t => t.length !== turns[0].length) && 'Finish this time round the table first, so everyone has had the same number of turns.';
+  return [h('div', { class: 'row top' }, h('h1', { class: 'grow' }, 'Farkle'), rulesButton(g), btn('Back', () => goTo(done ? 'History' : 'Scores'))),
+    done ? winPanel(g, 'Saved in History. Tap any turn to fix it.')
+      : h('div', { class: 'panel row' }, h('div', { class: 'grow' }, h('h2', {}, next === null ? 'Who is rolling?' : `${names[next]} is next`), at >= 0 ? `${names[g.moves[at][0]]} reached ${FARKLE_GOAL.toLocaleString()}. Everyone else gets one last turn.` : next === null ? 'Tap Add turn under their name. The app learns the order as you go.' : `First to ${FARKLE_GOAL.toLocaleString()}.`), next !== null && btn(`Score ${names[next]}`, () => scoreTurn(g.id, next), 'go')),
+    h('div', { class: 'players' }, names.map((n, p) => h('div', { class: 'panel turnbox' }, h('h2', {}, n),
+      h('div', { class: 'pegscore', role: 'status', 'aria-label': `${n}: ${count(farkleTotal(g, p), 'point')}` }, `${farkleTotal(g, p).toLocaleString()}${last && lead.includes(p) ? ' ★' : ''}`),
+      !done && btn('Add turn', () => scoreTurn(g.id, p), null, { 'aria-label': `Add turn for ${n}`, disabled: hadLastTurn(g, p) }),
+      h('div', { class: 'turns' }, turns[p].map((t, k) => btn(t.n.toLocaleString(), () => scoreTurn(g.id, p, t.i), null, { 'aria-label': `${n}, turn ${k + 1}: ${t.n}` })))))),
+    h('div', { class: 'row' }, btn(last ? `Undo ${names[last[0]]} ${last[1].toLocaleString()}` : 'Undo', () => change(s => { const x = gameIn(s, g.id); x.moves.pop(); x.ended = false; }), null, { disabled: !last }),
+      endButton(g, whyNot), btn('Delete this game', () => deleteGame(g), 'bad'))];
+}
 async function saveBackup() {
   const file = new File([JSON.stringify({ app: KEY, version: 1, state: S })], `Game Scores backup ${new Date().toISOString().slice(0, 10)}.txt`, { type: 'text/plain' });
   if (navigator.canShare?.({ files: [file] })) { // the iPad's share window, with Save to Files and Mail
