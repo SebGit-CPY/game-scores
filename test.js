@@ -6,17 +6,18 @@ const shots = process.argv[2], read = f => fs.readFileSync(path.join(__dirname, 
 
 (async () => {
   assert.equal(read('sw.js').match(/'game-scores-(\d+)'/)[1], read('app.js').match(/VERSION = (\d+)/)[1], 'version numbers differ');
-  let newer = false;
+  let newer = 0, down = false;
   const server = require('http').createServer((q, a) => { // a subfolder, the way GitHub Pages does it
+    if (down) return q.socket.destroy();
     const f = path.join(__dirname, path.normalize(new URL(q.url, 'http://x').pathname.replace(/\/$/, '/index.html')).replace('/app/', '/'));
     if (!q.url.startsWith('/app/') || !fs.existsSync(f)) return a.writeHead(404).end();
     const body = fs.readFileSync(f);
-    a.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'text/plain' }).end(newer && f.endsWith('sw.js') ? String(body).replace(/game-scores-\d+'/, "game-scores-999'") : body);
+    a.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'text/plain' }).end(newer && f.endsWith('sw.js') ? String(body).replace(/game-scores-\d+'/, `game-scores-${newer}'`) : body);
   });
   await new Promise(ok => server.listen(0, '127.0.0.1', ok));
   const url = `http://127.0.0.1:${server.address().port}/app/`;
   const browser = await chromium.launch(), ctx = await browser.newContext({ viewport: { width: 810, height: 1080 }, hasTouch: true, deviceScaleFactor: shots ? 2 : 1 });
-  const errors = [], p = await ctx.newPage();
+  const errors = [], p = await ctx.newPage(); p.setDefaultTimeout(6000);
   p.on('pageerror', e => errors.push(e.message)); p.on('console', m => m.type() === 'error' && errors.push(m.text()));
   await p.goto(url);
   const box = () => p.locator('dialog').last();
@@ -94,12 +95,17 @@ const shots = process.argv[2], read = f => fs.readFileSync(path.join(__dirname, 
 
   // Backup, damaged files, restore
   await page('Backup');
-  const [down] = await Promise.all([p.waitForEvent('download'), tap('Save a backup')]);
-  const saved = fs.readFileSync(await down.path(), 'utf8'), give = t => p.getByLabel('Backup file').setInputFiles({ name: 'x.txt', mimeType: 'text/plain', buffer: Buffer.from(t) });
+  const [file] = await Promise.all([p.waitForEvent('download'), tap('Save a backup')]);
+  const saved = fs.readFileSync(await file.path(), 'utf8'), give = t => p.getByLabel('Backup file').setInputFiles({ name: 'x.txt', mimeType: 'text/plain', buffer: Buffer.from(t) });
   const broken = JSON.parse(saved); broken.state.games[0].players[0] = 'nobody';
   for (const bad of ['nope', 'null', '{}', JSON.stringify(broken)]) { await give(bad); await p.getByText('Nothing was changed').waitFor(); await p.evaluate(() => toast('')); }
   await page('History'); await tap('See scores', p.locator('li').first()); await tap('Delete this game'); await tap('Delete', box()); await closed();
   await page('Scores'); assert.deepEqual(await board(), ['Ann 1 1', 'Bo 0 1', 'Cy 0 1']);
+  await page('Backup'); await give(saved); await tap('Replace everything', box()); await closed();
+  // Delete straight from a list, and change your mind
+  await page('History'); const firstDelete = () => p.locator('li').first().getByRole('button', { name: /^Delete Five Crowns/ }).click();
+  await firstDelete(); await tap('Keep it', box()); await closed(); assert.equal(await p.locator('li').count(), 2);
+  await firstDelete(); await tap('Delete', box()); await closed(); assert.equal(await p.locator('li').count(), 1);
   await page('Backup'); await give(saved); await tap('Replace everything', box()); await closed();
   await page('Scores'); assert.equal((await board()).length, 3); assert.equal((await board())[0], 'Ann 2 2');
 
@@ -114,12 +120,20 @@ const shots = process.argv[2], read = f => fs.readFileSync(path.join(__dirname, 
 
   // Works with no internet, then notices a new version
   await p.evaluate(() => navigator.serviceWorker.ready); await p.reload();
-  await ctx.setOffline(true); await p.reload(); await p.getByText('Total wins: Five Crowns').waitFor(); await ctx.setOffline(false);
-  newer = true; await p.evaluate(async () => (await navigator.serviceWorker.ready).update()); await p.getByText('A new version is ready').waitFor();
+  await ctx.setOffline(true); await p.reload(); await p.getByText('Total wins: Five Crowns').waitFor(); 
+  await page('Backup'); await ctx.setOffline(false); down = true; await tap('Check for updates'); await p.getByText('Make sure the iPad is online').waitFor(); down = false;
+  await tap('Check for updates'); await p.getByText('You have the newest version').waitFor();
+  const before = await p.evaluate(k => localStorage.getItem(k), 'game-scores');
+  newer = 998; await Promise.all([p.waitForEvent('load'), tap('Check for updates')]);
+  await p.waitForFunction(async () => (await caches.keys()).join() === 'game-scores-998');
+  assert.equal(await p.evaluate(k => localStorage.getItem(k), 'game-scores'), before, 'updating changed the scores');
+  newer = 999; await p.evaluate(async () => (await navigator.serviceWorker.ready).update()); await p.getByText('A new version is ready').waitFor();
+
+  await page('Backup'); await Promise.all([p.waitForEvent('load'), tap('Check for updates')]); assert.equal(await p.locator('#update').count(), 0);
 
   if (shots) { // made-up game for pictures
-    await p.evaluate(() => { change(s => { s.games = s.games.slice(0, 2); const g = structuredClone(s.games[0]); g.id = 'pic'; g.scores = g.scores.map((_, r) => r < 5 ? [[12, 0, 31], [0, 18, 24], [27, 40, 0], [0, 9, 33], [16, 0, 21]][r].map(typed => ({ typed })) : [null, null, null]); s.games.push(g); }); document.querySelector('#update').remove(); goTo('Scores'); });
-    await shot('board'); await tap('Continue'); await shot('game');
+    await p.evaluate(() => { change(s => { s.games = s.games.slice(0, 2); const g = structuredClone(s.games[0]); g.id = 'pic'; g.scores = g.scores.map((_, r) => r < 5 ? [[12, 0, 31], [0, 18, 24], [27, 40, 0], [0, 9, 33], [16, 0, 21]][r].map(typed => ({ typed })) : [null, null, null]); s.games.push(g); }); goTo('Scores'); });
+    await shot('board'); await page('Backup'); await shot('backup'); await page('Scores'); await tap('Continue'); await shot('game');
   }
   assert.deepEqual(errors, []);
   await browser.close(); server.close(); console.log('All passed');

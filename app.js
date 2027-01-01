@@ -1,4 +1,4 @@
-const VERSION = 3; // same number as in sw.js
+const VERSION = 4; // same number as in sw.js
 const KEY = 'game-scores';
 
 // ---------- Five Crowns rules ----------
@@ -133,6 +133,11 @@ function scoreHand(id, round, p) {
     old && ['Erase score', () => save(null), 'bad']].filter(Boolean));
 }
 
+const about = g => `Five Crowns · ${list(g.players.map(nameOf))} · ${showDate(g.startedAt)}`;
+function deleteGame(g) {
+  popup('Delete this game?', h('div', {}, h('p', {}, about(g)), h('p', {}, 'Its scores will be gone for good, and it will not count on the main board.')),
+    [['Delete', () => { change(s => { s.games = s.games.filter(x => x.id !== g.id); }); goTo(isDone(g) ? 'History' : 'Scores'); }, 'bad']], 'Keep it');
+}
 function gamePage(g) {
   const now = currentRound(g), done = now < 0, lead = leaders(g);
   // Totals are only fair to compare when everyone has played the same number of rounds.
@@ -147,7 +152,7 @@ function gamePage(g) {
         btn(x ? String(points(x, r)) : '–', () => scoreHand(g.id, r, p), null, { disabled: !x && r !== now, 'aria-label': `${names[p]}, round ${r + 1}: ${x ? points(x, r) : 'no score'}` })))))),
       h('tfoot', {}, h('tr', {}, h('th', { scope: 'row' }, 'Total'), names.map((_, p) => { const first = even && lead.includes(p); return h('td', { class: first && 'lead' }, `${total(g, p)}${first ? ' ★' : ''}`); }))))),
     h('p', { class: 'soft' }, 'Lowest total wins. Tap a score to fix it.'),
-    btn('Delete this game', () => popup('Delete this game?', h('p', {}, 'Its scores will be gone for good, and it will not count on the main board.'), [['Delete', () => { change(s => { s.games = s.games.filter(x => x.id !== g.id); }); goTo(done ? 'History' : 'Scores'); }, 'bad']], 'Keep it'), 'bad')];
+    btn('Delete this game', () => deleteGame(g), 'bad')];
 }
 
 // ---------- backup ----------
@@ -181,8 +186,24 @@ async function restore(file) {
     [['Replace everything', () => { change(now => Object.assign(now, s)); toast('Backup restored'); }, 'bad']]);
 }
 
+// ---------- updates ----------
+async function updateNow() {
+  const reg = await navigator.serviceWorker?.getRegistration();
+  if (!reg) return location.reload();
+  toast('Checking for a new version…');
+  const before = reg.active;
+  try { await reg.update(); } catch { throw new Error('Could not check. Make sure the iPad is online, then try again.'); }
+  const fresh = reg.installing || reg.waiting;
+  if (fresh) await new Promise((ok, no) => {
+    const look = () => { if (fresh.state === 'activated') ok(); if (fresh.state === 'redundant') no(new Error('The new version did not finish downloading. Try again in a few minutes.')); };
+    fresh.onstatechange = look; look();
+  });
+  if (fresh || reg.active !== before || document.querySelector('#update')) return location.reload();
+  toast(`You have the newest version (${VERSION}).`);
+}
+
 // ---------- pages ----------
-const gameList = games => h('ul', {}, [...games].reverse().map(g => h('li', {}, h('div', { class: 'grow' }, isDone(g) ? winText(g) : `Round ${currentRound(g) + 1} of ${ROUNDS}`, h('small', {}, `Five Crowns · ${list(g.players.map(nameOf))} · ${showDate(g.startedAt)}`)), btn(isDone(g) ? 'See scores' : 'Continue', () => goTo(isDone(g) ? 'History' : 'Scores', g.id), !isDone(g) && 'go'))));
+const gameList = games => h('ul', {}, [...games].reverse().map(g => h('li', {}, h('div', { class: 'grow' }, isDone(g) ? winText(g) : `Round ${currentRound(g) + 1} of ${ROUNDS}`, h('small', {}, about(g))), btn(isDone(g) ? 'See scores' : 'Continue', () => goTo(isDone(g) ? 'History' : 'Scores', g.id), !isDone(g) && 'go'), btn('Delete', () => deleteGame(g), 'bad', { 'aria-label': `Delete ${about(g)}` }))));
 const PAGES = {
   Scores() {
     const done = S.games.filter(isDone), going = S.games.filter(g => !isDone(g));
@@ -211,7 +232,7 @@ const PAGES = {
     return [h('div', { class: 'row top' }, h('h1', {}, 'Backup')),
       h('div', { class: 'panel' }, h('h2', {}, 'Save a backup'), h('p', {}, 'Names and scores are kept only on this iPad. Save a copy somewhere else now and then, such as in your email.'), h('p', { class: 'soft' }, S.backupAt ? `Last backup: ${showDate(S.backupAt)}` : 'No backup yet.'), btn('Save a backup', saveBackup, 'go')),
       h('div', { class: 'panel' }, h('h2', {}, 'Restore a backup'), h('p', {}, 'Replaces everything in the app with what is in the backup file.'), btn('Choose a backup file', () => file.click()), file),
-      h('p', { class: 'soft' }, `Version ${VERSION}`)];
+      h('div', { class: 'panel' }, h('h2', {}, 'Update the app'), h('p', {}, `This is version ${VERSION}. Updating keeps all your names and scores.`), btn('Check for updates', updateNow))];
   },
 };
 function render() {
