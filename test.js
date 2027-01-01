@@ -79,6 +79,46 @@ async function newerGames(ctx, url, errors) {
   await ctx.close();
 }
 
+// The extras: seats, dealer, who goes first, play again, teams, stats, backup reminder, screen kept on.
+async function extras(ctx, url, errors) {
+  const p = await ctx.newPage(); p.setDefaultTimeout(6000); p.on('pageerror', e => errors.push(e.message)); p.on('console', m => m.type() === 'error' && errors.push(m.text()));
+  await p.addInitScript(() => { window.locks = 0; Object.defineProperty(navigator, 'wakeLock', { value: { request: async () => { const lock = new EventTarget(); window.locks++; lock.release = async () => { window.locks--; lock.dispatchEvent(new Event('release')); }; return lock; } } }); });
+  await p.goto(url); const { box, tap, closed, shot, page } = helpers(p), game = () => p.evaluate(() => S.games.at(-1)), locks = () => p.evaluate(() => locks);
+  const check = g => p.evaluate(g => { try { checkBackup({ app: KEY, version: 1, state: { ...S, games: [g] } }); return true; } catch { return false; } }, g);
+  await p.evaluate(() => change(s => { s.players = ['Ann', 'Bo', 'Cy', 'Dee'].map(name => ({ id: name, name })); }));
+
+  // Ticking sets the seats, and the deal goes round them
+  await tap('New Five Crowns game'); await box().getByText('Tick players in the order they sit').waitFor();
+  for (const n of ['Cy', 'Ann', 'Bo']) await box().getByLabel(n).check();
+  await box().getByLabel('Ann').uncheck(); await box().getByLabel('Ann').check(); await box().getByText('Round the table: Cy, Bo, Ann.').waitFor(); await shot('seats');
+  await tap('Start', box()); await closed(); assert.deepEqual((await game()).players, ['Cy', 'Bo', 'Ann']); assert.equal(await locks(), 1);
+  await tap('Who goes first?'); await box().getByText(/^(Cy|Bo|Ann) goes first$/).waitFor(); await tap('Pick again', box()); await box().last().getByText(/goes first$/).waitFor(); await tap('Close', box()); await closed();
+  await tap('Who deals?'); await tap('Bo', box()); await closed(); await p.getByText('Bo deals').waitFor();
+  const score = r => p.evaluate(r => change(s => { s.games.at(-1).scores[r] = [5, 0, 9].map(typed => ({ typed })); }), r);
+  await score(0); await p.getByText('Ann deals').waitFor(); assert.equal(await p.getByRole('button', { name: 'Who goes first?' }).count(), 0); await score(1); await p.getByText('Cy deals').waitFor(); await shot('dealer');
+  await tap('Change dealer'); await tap('Ann', box()); await closed(); await p.getByText('Ann deals').waitFor(); await score(2); await p.getByText('Cy deals').waitFor();
+  assert(await check(await game())); assert(!await check({ ...await game(), dealer: 3 }));
+  await page('Scores'); assert.equal(await locks(), 0, 'the screen stays on after leaving a game'); await tap('Continue'); assert.equal(await locks(), 1);
+  for (let r = 3; r < 11; r++) await score(r);
+  await p.getByText('Bo won with 0 points').waitFor(); assert.equal(await locks(), 0, 'the screen stays on after a game');
+  await tap('Play again'); await p.getByText('Round 1 of 11').waitFor(); assert.deepEqual((await game()).players, ['Cy', 'Bo', 'Ann']); assert.equal(await p.evaluate(() => S.games.length), 2); await p.evaluate(() => { change(s => { s.games.pop(); }); goTo('Scores'); });
+
+  // Cribbage in teams: partners sit across, share a track, and both get the win
+  await tap('New Cribbage game'); await box().getByLabel('Where will you keep score?').selectOption('ipad-teams'); await tap('Start', box()); await box().getByText('need 4 players').waitFor();
+  await box().getByLabel('Dee').check(); await box().getByText('Teams: Cy and Ann against Bo and Dee').waitFor(); await tap('Start', box()); await closed();
+  assert.equal(await p.locator('.lane').count(), 2); await tap('Bo and Dee scored 12'); for (let i = 0; i < 11; i++) await tap('Cy and Ann scored 12');
+  await p.getByText('Cy and Ann won with 121 points').waitFor(); await p.getByText('Bo and Dee were double skunked.').waitFor(); await shot('teams'); const pegged = await game(); assert(await check(pegged)); assert(!await check({ ...pegged, moves: [[2, 1]] })); assert(!await check({ ...pegged, players: ['Ann', 'Bo'] }));
+  await tap('Play again'); assert.equal((await game()).teams, true); await p.evaluate(() => { change(s => { s.games.pop(); }); goTo('Scores'); });
+  await tap('New Cribbage game'); await box().getByLabel('Where will you keep score?').selectOption('own-teams'); await tap('Start', box()); await closed(); await tap('Bo and Dee'); await p.getByRole('heading', { name: 'Bo and Dee won' }).waitFor(); assert(await check(await game())); assert(!await check({ ...await game(), winner: 2 }));
+
+  // Stats add up every game, and the reminder counts games since the last backup
+  await page('Stats'); assert.deepEqual(await rowsIn(p.locator('.board')), ['Bo 2 3 1', 'Dee 1 2 1', 'Ann 1 3 1', 'Cy 1 3 1']); await p.getByText('Five Crowns: 0 points').waitFor(); assert.equal(await p.getByText('in a row.').count(), 0);
+  await p.evaluate(() => change(s => { for (let i = 0; i < 2; i++) s.games.push({ ...s.games.at(-1), id: 'more' + i, startedAt: Date.now() }); })); await p.getByText('Bo has won the last 3 in a row.').waitFor(); await shot('stats');
+  assert(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); await p.setViewportSize({ width: 390, height: 800 }); assert(await p.evaluate(() => document.querySelector('nav').scrollWidth <= innerWidth), 'the tabs do not fit a phone'); await p.setViewportSize({ width: 810, height: 1080 });
+  await page('Scores'); await p.getByText('5 games and no backup yet').waitFor(); await shot('reminder'); await Promise.all([p.waitForEvent('download'), tap('Save a backup')]); await p.getByText('no backup yet').waitFor({ state: 'detached' });
+  await ctx.close();
+}
+
 (async () => {
   assert.equal(read('sw.js').match(/'game-scores-(\d+)'/)[1], read('app.js').match(/VERSION = (\d+)/)[1], 'version numbers differ');
   let newer = 0, down = false;
@@ -94,7 +134,8 @@ async function newerGames(ctx, url, errors) {
   const browser = await chromium.launch(), ctx = await browser.newContext({ viewport: { width: 810, height: 1080 }, hasTouch: true, deviceScaleFactor: shots ? 2 : 1 });
   const errors = [], p = await ctx.newPage(); p.setDefaultTimeout(6000);
   p.on('pageerror', e => errors.push(e.message)); p.on('console', m => m.type() === 'error' && errors.push(m.text()));
-  const others = newerGames(await browser.newContext({ viewport: { width: 810, height: 1080 }, hasTouch: true, serviceWorkers: 'block', deviceScaleFactor: shots ? 2 : 1 }), url, errors);
+  const apart = () => browser.newContext({ viewport: { width: 810, height: 1080 }, hasTouch: true, serviceWorkers: 'block', deviceScaleFactor: shots ? 2 : 1 });
+  const others = Promise.all([newerGames(await apart(), url, errors), extras(await apart(), url, errors)]);
   others.catch(() => {}); // reported at the end
   await p.goto(url);
   const { box, tap, card, title, closed, totals, shot, page } = helpers(p);

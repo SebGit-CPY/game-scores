@@ -1,4 +1,4 @@
-const VERSION = 18; // same number as in sw.js
+const VERSION = 19; // same number as in sw.js
 const KEY = 'game-scores';
 
 // ---------- Five Crowns rules ----------
@@ -84,8 +84,12 @@ const turnsDone = g => Math.min(...g.players.map((_, p) => filled(g, p)));
 // ---------- cribbage board ----------
 // moves lists every peg as [player, points], so Undo only has to drop the last one.
 const CRIB_GOAL = 121, PEG = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12], PEG_MORE = [11, 13, 14, 15, 16, 17, 18, 20, 21, 22, 23, 24, 28, 29]; // no hand can score 19, 25, 26 or 27
+// In teams of two, partners sit across from each other: players 0 and 2 against 1 and 3. Pegs and winner then count teams, not players.
+const sideOf = (g, p) => g.teams ? p % 2 : p;
+const sideNames = g => g.teams ? [0, 1].map(t => list([t, t + 2].map(p => nameOf(g.players[p])))) : g.players.map(nameOf);
+const sideCount = g => g.teams ? 2 : g.players.length;
 function pegs(g) {
-  const front = g.players.map(() => 0), back = [...front];
+  const front = Array(sideCount(g)).fill(0), back = [...front];
   for (const [p, n] of g.moves) { back[p] = front[p]; front[p] = Math.min(CRIB_GOAL, front[p] + n); }
   return { front, back };
 }
@@ -94,7 +98,7 @@ function pegs(g) {
 function skunkText(g) {
   const at = g.moves ? pegs(g).front : [];
   if (!at.includes(CRIB_GOAL)) return '';
-  const who = (from, to) => g.players.filter((_, p) => at[p] >= from && at[p] <= to).map(nameOf);
+  const who = (from, to) => g.players.filter((_, p) => at[sideOf(g, p)] >= from && at[sideOf(g, p)] <= to).map(nameOf);
   return [[who(0, 60), 'double skunked'], [who(61, 90), 'skunked']].filter(([names]) => names.length).map(([names, word]) => `${list(names)} ${names.length > 1 ? 'were' : 'was'} ${word}.`).join(' ');
 }
 
@@ -294,10 +298,10 @@ const RULES = {
     ],
   },
 };
-// rank: decides the winner when that is not simply the score. grow: tidies the rounds after a change. start: what a new game holds. option: a question asked when it starts, and how to read the answer from last time. best: which score wins. valid: checks a game from a backup.
+// deals: shows whose deal it is. record: which score is the best one ever, for Stats. rank: decides the winner when that is not simply the score. grow: tidies the rounds after a change. start: what a new game holds. option: a question asked when it starts, and how to read the answer from last time. best: which score wins. valid: checks a game from a backup.
 const GAMES = {
   'five-crowns': {
-    name: 'Five Crowns', max: 7, best: Math.min, score: total, page: roundsPage,
+    name: 'Five Crowns', max: 7, deals: true, record: Math.min, best: Math.min, score: total, page: roundsPage,
     entry: points, scoreRound: scoreHand, column: 'Wild', row: (g, r) => CARDS[r] + 's', hint: (g, r) => `Deal ${dealt(r)} cards. ${wilds(r)}.`,
     start: players => ({ scores: Array.from({ length: ROUNDS }, () => players.map(() => null)) }),
     done: g => currentRound(g) < 0, status: g => `Round ${currentRound(g) + 1} of ${ROUNDS}`,
@@ -311,7 +315,7 @@ const GAMES = {
     valid: g => Array.isArray(g.points) && g.points.length === g.players.length && whole(goalOf(g)) && goalOf(g) > 0 && goalOf(g) <= MAX_GOAL && g.points.every(n => whole(n) && n <= goalOf(g)),
   },
   'yahtzee': {
-    name: 'Yahtzee', max: 8, best: Math.max, score: yahtzeeTotal, page: yahtzeePage,
+    name: 'Yahtzee', max: 8, record: Math.max, best: Math.max, score: yahtzeeTotal, page: yahtzeePage,
     start: players => ({ boxes: players.map(() => BOXES.map(() => null)), extra: players.map(() => 0) }),
     done: g => turnsDone(g) === BOXES.length, status: g => `Turn ${turnsDone(g) + 1} of ${BOXES.length}`,
     valid: g => Array.isArray(g.boxes) && g.boxes.length === g.players.length && g.boxes.every(b => Array.isArray(b) && b.length === BOXES.length && b.every((x, i) => x === null || BOXES[i].choices.includes(x)))
@@ -319,16 +323,20 @@ const GAMES = {
   },
   // With a real board the app only keeps who won. With the iPad as the board, moves holds the pegging.
   'cribbage': {
-    name: 'Cribbage', max: 4, best: Math.max, score: (g, p) => g.moves ? pegs(g).front[p] : p === g.winner ? 1 : 0,
+    name: 'Cribbage', max: 4, best: Math.max, score: (g, p) => g.moves ? pegs(g).front[sideOf(g, p)] : sideOf(g, p) === g.winner ? 1 : 0,
     page: g => g.moves ? pegPage(g) : cribbagePage(g), noPoints: g => !g.moves,
-    option: { label: 'Where will you keep score?', choices: [['own', 'On our own cribbage board'], ['ipad', 'On this iPad']], first: 'own', of: g => g.moves ? 'ipad' : 'own' },
-    start: (players, where) => where === 'ipad' ? { winner: null, moves: [] } : { winner: null },
+    option: { label: 'Where will you keep score?', choices: [['own', 'On our own cribbage board'], ['ipad', 'On this iPad'], ['own-teams', 'On our own board, in teams of two'], ['ipad-teams', 'On this iPad, in teams of two']], first: 'own', of: g => (g.moves ? 'ipad' : 'own') + (g.teams ? '-teams' : '') },
+    start(players, where) {
+      const teams = where.endsWith('-teams');
+      if (teams && players.length !== 4) throw new Error('Teams of two need 4 players.');
+      return { winner: null, ...(where.startsWith('ipad') && { moves: [] }), ...(teams && { teams }) };
+    },
     done: g => g.moves ? pegs(g).front.includes(CRIB_GOAL) : g.winner !== null, status: g => g.moves ? `First to ${CRIB_GOAL}` : 'Waiting for a winner',
-    valid: g => g.moves == null ? g.winner === null || (whole(g.winner) && g.winner < g.players.length)
-      : g.winner === null && Array.isArray(g.moves) && g.moves.every(m => Array.isArray(m) && m.length === 2 && whole(m[0]) && m[0] < g.players.length && (PEG.includes(m[1]) || PEG_MORE.includes(m[1]))),
+    valid: g => (g.teams == null || (g.teams === true && g.players.length === 4)) && (g.moves == null ? g.winner === null || (whole(g.winner) && g.winner < sideCount(g))
+      : g.winner === null && Array.isArray(g.moves) && g.moves.every(m => Array.isArray(m) && m.length === 2 && whole(m[0]) && m[0] < sideCount(g) && (PEG.includes(m[1]) || PEG_MORE.includes(m[1])))),
   },
   'mexican-train': {
-    name: 'Mexican Train', max: 8, best: Math.min, score: total, page: roundsPage,
+    name: 'Mexican Train', max: 8, record: Math.min, best: Math.min, score: total, page: roundsPage,
     entry: trainPoints, scoreRound: scoreTrain, column: 'Start', row: (g, r) => doubleName(biggest(g) - r), hint: (g, r) => `Start with the ${doubleName(biggest(g) - r).toLowerCase()}.`,
     option: { label: 'Biggest domino in your set', choices: SETS.map(n => [n, `Double ${n} (${n + 1} rounds)`]), first: 12, of: biggest },
     start: (players, big) => ({ scores: Array.from({ length: Number(big) + 1 }, () => players.map(() => null)) }),
@@ -336,14 +344,14 @@ const GAMES = {
     valid: g => Array.isArray(g.scores) && SETS.includes(biggest(g)) && g.scores.every(row => Array.isArray(row) && row.length === g.players.length && row.every(isTrainEntry(biggest(g)))),
   },
   'farkle': {
-    name: 'Farkle', max: 8, best: Math.max, score: farkleTotal, page: farklePage,
+    name: 'Farkle', max: 8, record: Math.max, best: Math.max, score: farkleTotal, page: farklePage,
     option: { label: 'Three 1s are worth', choices: ONES.map(n => [n, n.toLocaleString()]), first: 300, of: onesOf },
     start: (players, ones) => ({ moves: [], ones: Number(ones) }),
     done: g => g.players.every((_, p) => hadLastTurn(g, p)), status: () => `First to ${FARKLE_GOAL.toLocaleString()}`,
     valid: g => ONES.includes(onesOf(g)) && Array.isArray(g.moves) && g.moves.every(m => Array.isArray(m) && m.length === 2 && whole(m[0]) && m[0] < g.players.length && whole(m[1]) && m[1] % 50 === 0),
   },
   'phase-10': {
-    name: 'Phase 10', max: 6, best: Math.max, rank: (g, p) => phasesDone(g, p) * 1e6 - total(g, p), score: total, page: roundsPage,
+    name: 'Phase 10', max: 6, deals: true, record: Math.min, best: Math.max, rank: (g, p) => phasesDone(g, p) * 1e6 - total(g, p), score: total, page: roundsPage,
     entry: phasePoints, scoreRound: scorePhase, column: 'Round', row: (g, r) => String(r + 1), grow: growRounds,
     hint: g => g.players.map((id, p) => { const at = phasesDone(g, p); return h('div', {}, h('b', {}, `${nameOf(id)}: Phase ${at + 1}. `), PHASES[at]); }),
     foot: ['Phases done', phasesDone], tip: 'Most phases finished wins, then the lowest total. ✓ means the phase was finished in that round. Tap a score to fix it.',
@@ -408,29 +416,40 @@ function popup(title, body, actions, cancel = 'Cancel') {
 const nameBox = (value = '') => h('input', { 'aria-label': 'Name', placeholder: 'Name', maxlength: 20, autocomplete: 'off', value });
 const showDate = at => new Date(at).toLocaleDateString(undefined, { weekday: 'short', month: 'long', day: 'numeric', year: 'numeric' });
 const list = names => names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
-const winPanel = (g, hint) => h('div', { class: 'panel win' }, h('h2', {}, resultText(g)), g.ended ? `Ended early. ${hint}` : hint);
+const winPanel = (g, hint) => h('div', { class: 'panel win row' }, h('div', { class: 'grow' }, h('h2', {}, resultText(g)), g.ended ? `Ended early. ${hint}` : hint),
+  btn('Play again', () => { const { option } = GAMES[g.game]; startGame(g.game, g.players, option && (option.of(g) ?? option.first)); }, 'go'));
 const resultText = g => GAMES[g.game].noPoints?.(g) ? winText(g) : `${winText(g)} with ${count(GAMES[g.game].score(g, leaders(g)[0]), 'point')}`;
-const winText = g => { const w = leaders(g).map(p => nameOf(g.players[p])); return w.length > 1 ? `${list(w)} tied` : `${w[0]} won`; };
+const winText = g => { const w = leaders(g).map(p => nameOf(g.players[p])); return w.length > (g.teams ? 2 : 1) ? `${list(w)} tied` : `${list(w)} won`; };
 const count = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
 const goTo = (name, game = null) => { tab = name; openGame = game; render(); scrollTo(0, 0); };
 
 // ---------- playing ----------
+function startGame(game, players, answer) {
+  const id = crypto.randomUUID();
+  change(s => s.games.push({ id, game, startedAt: Date.now(), players, ...GAMES[game].start(players, answer) }));
+  goTo('Scores', id);
+}
 function newGame(game) {
-  const { name: title, max, start, option } = GAMES[game], last = S.games.at(-1)?.players || [], people = h('div');
-  const tick = (p, on) => people.append(h('label', { class: 'pick' }, h('input', { type: 'checkbox', class: 'tick', value: p.id, checked: on }), p.name));
-  S.players.forEach(p => tick(p, last.includes(p.id)));
+  const { name: title, max, option } = GAMES[game], order = [...(S.games.at(-1)?.players || [])], people = h('div'), seats = h('p', { class: 'soft', role: 'status' });
+  const tick = (p, on) => people.append(h('label', { class: 'pick' }, h('input', { type: 'checkbox', class: 'tick', value: p.id, checked: on, onchange: e => { if (e.target.checked) order.push(p.id); else order.splice(order.indexOf(p.id), 1); showSeats(); } }), p.name));
+  S.players.forEach(p => tick(p, order.includes(p.id)));
   const before = S.games.findLast(g => g.game === game), answer = option && h('select', {}, option.choices.map(([value, text]) => h('option', { value }, text)));
   if (option) answer.value = (before && option.of(before)) ?? option.first; // same as last time
+  // The order they were ticked in is the order round the table.
+  function showSeats() {
+    const names = order.map(nameOf);
+    seats.textContent = names.length < 2 ? 'Tick players in the order they sit.' : names.length === 4 && answer?.value.endsWith('-teams') ? `Teams: ${names[0]} and ${names[2]} against ${names[1]} and ${names[3]}. Wrong? Untick, then tick in the order you sit.`
+      : `Round the table: ${names.join(', ')}. To change it, untick and tick again.`;
+  }
+  if (option) answer.onchange = showSeats;
+  showSeats();
   const name = nameBox(), err = h('p', { class: 'err', role: 'alert' });
-  const add = () => { try { tick(addPlayer(name.value), true); name.value = err.textContent = ''; } catch (e) { err.textContent = problem(e); } };
+  const add = () => { try { const p = addPlayer(name.value); tick(p, true); order.push(p.id); showSeats(); name.value = err.textContent = ''; } catch (e) { err.textContent = problem(e); } };
   name.onkeydown = e => { if (e.key === 'Enter') add(); };
-  popup(`Who is playing ${title}?`, h('div', {}, [people, h('div', { class: 'row' }, h('div', { class: 'grow' }, name), h('button', { type: 'button', onclick: add }, 'Add player')), err, option && h('label', { class: 'goal' }, option.label, answer)].filter(Boolean)), [['Start', () => {
+  popup(`Who is playing ${title}?`, h('div', {}, [people, seats, h('div', { class: 'row' }, h('div', { class: 'grow' }, name), h('button', { type: 'button', onclick: add }, 'Add player')), err, option && h('label', { class: 'goal' }, option.label, answer)].filter(Boolean)), [['Start', () => {
     if (name.value.trim()) throw new Error(`Tap Add player to add ${name.value.trim()}, or clear the name.`);
-    const players = [...people.querySelectorAll(':checked')].map(x => x.value);
-    if (players.length < 2 || players.length > max) throw new Error(`Tick 2 to ${max} players.`);
-    const id = crypto.randomUUID();
-    change(s => s.games.push({ id, game, startedAt: Date.now(), players, ...start(players, answer?.value) }));
-    goTo('Scores', id);
+    if (order.length < 2 || order.length > max) throw new Error(`Tick 2 to ${max} players.`);
+    startGame(game, order, answer?.value);
   }, 'go']]);
 }
 
@@ -562,7 +581,11 @@ function deleteGame(g) {
     [['Delete', () => { change(s => { s.games = s.games.filter(x => x.id !== g.id); }); goTo(isDone(g) ? 'History' : 'Scores'); }, 'bad']], 'Keep it');
 }
 const rulesFor = game => [...Object.entries(RULES[game]).flatMap(([title, lines]) => [h('h3', {}, title), h('ul', { class: 'rules' }, lines.map(r => h('li', {}, r)))]), h('h3', {}, 'Our house rules'), h('p', { class: S.notes?.[game] ? 'notes' : 'soft' }, S.notes?.[game] || 'None yet. Add them on the Rules page.')];
-const rulesButton = g => btn('Rules', () => popup(`${GAMES[g.game].name} rules`, h('div', {}, rulesFor(g.game)), [], 'Close'));
+const begun = g => [g.scores, g.boxes].flat(3).some(x => x != null) || !!g.points?.some(Boolean) || !!g.moves?.length || g.winner != null;
+function pickFirst(g) {
+  popup(`${nameOf(g.players[Math.floor(Math.random() * g.players.length)])} goes first`, h('p', {}, 'Picked at random.'), [['Pick again', () => pickFirst(g)]], 'Close');
+}
+const rulesButton = g => [!begun(g) && btn('Who goes first?', () => pickFirst(g)), btn('Rules', () => popup(`${GAMES[g.game].name} rules`, h('div', {}, rulesFor(g.game)), [], 'Close'))];
 function editNotes(game) {
   const box = h('textarea', { rows: 8, maxlength: 5000, 'aria-label': 'Our house rules' });
   box.value = S.notes?.[game] || '';
@@ -593,7 +616,7 @@ function jokerPage(g) {
     h('div', { class: 'row' }, endButton(g, !best && 'Nobody has a point yet. You can delete the game instead.'), btn('Delete this game', () => deleteGame(g), 'bad'))];
 }
 function pegPage(g) {
-  const names = g.players.map(nameOf), { front, back } = pegs(g), done = isDone(g), lead = leaders(g), last = g.moves.at(-1);
+  const names = sideNames(g), { front, back } = pegs(g), done = isDone(g), lead = leaders(g), last = g.moves.at(-1);
   const peg = (p, n) => {
     change(s => { const x = gameIn(s, g.id); if (!isDone(x)) x.moves.push([p, n]); });
     document.getElementById(`peg-${p}-${n}`)?.focus(); // the page was redrawn
@@ -614,7 +637,7 @@ function cribbagePage(g) {
   const done = isDone(g);
   return [h('div', { class: 'row top' }, h('h1', { class: 'grow' }, 'Cribbage'), rulesButton(g), btn('Back', () => goTo(done ? 'History' : 'Scores'))),
     done ? winPanel(g, 'Saved in History. Wrong person? Tap someone else, or tap the winner again to clear it.') : h('div', { class: 'panel' }, h('h2', {}, 'Who won?'), 'Keep score on the cribbage board, then tap the winner here.'),
-    h('div', { class: 'winners' }, g.players.map((id, p) => btn(`${nameOf(id)}${p === g.winner ? ' ★' : ''}`, () => {
+    h('div', { class: 'winners' }, sideNames(g).map((n, p) => btn(`${n}${p === g.winner ? ' ★' : ''}`, () => {
       change(s => { const x = gameIn(s, g.id); x.winner = x.winner === p ? null : p; });
       document.querySelectorAll('.winners button')[p].focus(); // the page was redrawn
     }, null, { 'aria-pressed': String(p === g.winner) }))),
@@ -669,6 +692,12 @@ function yahtzeePage(g) {
     h('p', { class: 'soft' }, 'Highest total wins. Tap a score to fix it.'),
     h('div', { class: 'row' }, endButton(g, !even && 'Finish this turn first, so everyone has filled the same number of boxes.'), btn('Delete this game', () => deleteGame(g), 'bad'))];
 }
+// dealer is who dealt round 1. The deal then moves one place round the table each round.
+function dealerLine(g, round) {
+  const n = g.players.length, set = p => change(s => { gameIn(s, g.id).dealer = (p - round % n + n) % n; });
+  return h('div', { class: 'row dealer' }, g.dealer != null && h('b', {}, `${nameOf(g.players[(g.dealer + round) % n])} deals`),
+    btn(g.dealer == null ? 'Who deals?' : 'Change', () => popup('Who deals this round?', h('p', {}, 'After that it moves one place round the table each round.'), g.players.map((id, p) => [nameOf(id), () => set(p)])), null, g.dealer != null && { 'aria-label': 'Change dealer' }));
+}
 function roundsPage(g) {
   const { name, column, row: rowName, hint, scoreRound, status, foot, tip = 'Lowest total wins. Tap a score to fix it.' } = GAMES[g.game];
   const done = isDone(g), now = done ? -1 : currentRound(g), lead = leaders(g);
@@ -677,7 +706,7 @@ function roundsPage(g) {
   const names = g.players.map(nameOf);
   return [h('div', { class: 'row top' }, h('h1', { class: 'grow' }, name), rulesButton(g), btn('Back', () => goTo(done ? 'History' : 'Scores'))),
     done ? winPanel(g, 'Saved in History. Tap any score to fix it.')
-      : h('div', { class: 'panel row' }, h('div', { class: 'grow' }, h('h2', {}, status(g)), hint(g, now)), btn(`Score round ${now + 1}`, () => scoreRound(g.id, now, g.scores[now].indexOf(null)), 'go')),
+      : h('div', { class: 'panel row' }, h('div', { class: 'grow' }, h('h2', {}, status(g)), hint(g, now), GAMES[g.game].deals && dealerLine(g, now)), btn(`Score round ${now + 1}`, () => scoreRound(g.id, now, g.scores[now].indexOf(null)), 'go')),
     h('div', { class: 'panel scroll' }, h('table', { class: 'sheet' },
       h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, column), names.map(n => h('th', { scope: 'col' }, n)))),
       h('tbody', {}, g.scores.map((row, r) => h('tr', { class: r === now && 'now' }, h('th', { scope: 'row' }, rowName(g, r)), row.map((x, p) => h('td', {},
@@ -731,7 +760,7 @@ function checkBackup(b) {
     && (s.notes == null || (typeof s.notes === 'object' && Object.values(s.notes).every(n => typeof n === 'string')))
     && s.players.every(p => text(p?.id) && text(p.name))
     && s.games.every(g => text(g?.id) && Object.hasOwn(GAMES, g.game) && Number.isFinite(g.startedAt)
-      && Array.isArray(g.players) && g.players.length > 1 && g.players.every(id => s.players.some(p => p.id === id)) && (g.ended == null || typeof g.ended === 'boolean') && GAMES[g.game].valid(g));
+      && Array.isArray(g.players) && g.players.length > 1 && g.players.every(id => s.players.some(p => p.id === id)) && (g.ended == null || typeof g.ended === 'boolean') && (g.dealer == null || (whole(g.dealer) && g.dealer < g.players.length)) && GAMES[g.game].valid(g));
   if (!ok) throw new Error('That is not a Game Scores backup, or it is damaged. Nothing was changed.');
   return s;
 }
@@ -764,17 +793,39 @@ const gameList = games => h('ul', {}, [...games].reverse().map(g => h('li', {}, 
 const unfolded = {};
 const fold = (group, game, ...body) => h('details', { class: 'panel', name: group, open: unfolded[group] === game, ontoggle: e => { if (e.target.open) unfolded[group] = game; else if (unfolded[group] === game) unfolded[group] = null; } },
   h('summary', {}, h('h2', {}, GAMES[game].name)), ...body);
+// Wins for everyone who played in these finished games. Streaks are the most wins in a row, among the games that person played.
+function standings(games) {
+  return S.players.map(p => {
+    const won = games.filter(g => g.players.includes(p.id)).map(g => leaders(g).some(i => g.players[i] === p.id));
+    let now = 0, longest = 0;
+    for (const w of won) { now = w ? now + 1 : 0; longest = Math.max(longest, now); }
+    return { name: p.name, wins: won.filter(Boolean).length, played: won.length, now, longest };
+  }).filter(x => x.played).sort((a, b) => b.wins - a.wins || a.played - b.played);
+}
+const winTable = (board, more = []) => h('table', { class: 'board' }, h('thead', {}, h('tr', {}, ['Player', 'Wins', 'Games played', ...more.map(m => m[0])].map(t => h('th', { scope: 'col' }, t)))),
+  h('tbody', {}, board.map(x => h('tr', { class: x.wins > 0 && x.wins === board[0].wins && 'win' }, h('th', { scope: 'row' }, x.name), [x.wins, x.played, ...more.map(m => x[m[1]])].map(n => h('td', {}, String(n)))))));
 function winBoard(game) {
-  const { name } = GAMES[game], done = S.games.filter(g => g.game === game && isDone(g));
-  const board = S.players.map(p => ({ name: p.name, wins: done.filter(g => leaders(g).some(i => g.players[i] === p.id)).length, played: done.filter(g => g.players.includes(p.id)).length })).filter(x => x.played).sort((a, b) => b.wins - a.wins || a.played - b.played);
-  return h('div', { class: 'foldrow' }, btn('New game', () => newGame(game), 'go', { 'aria-label': `New ${name} game` }), fold('wins', game, board.length ? h('table', { class: 'board' }, h('thead', {}, h('tr', {}, ['Player', 'Wins', 'Games played'].map(t => h('th', { scope: 'col' }, t)))),
-      h('tbody', {}, board.map(x => h('tr', { class: x.wins > 0 && x.wins === board[0].wins && 'win' }, h('th', { scope: 'row' }, x.name), h('td', {}, String(x.wins)), h('td', {}, String(x.played))))))
-      : h('p', { class: 'soft' }, 'Wins show up here after your first finished game.')));
+  const { name } = GAMES[game], board = standings(S.games.filter(g => g.game === game && isDone(g)));
+  return h('div', { class: 'foldrow' }, btn('New game', () => newGame(game), 'go', { 'aria-label': `New ${name} game` }), fold('wins', game, board.length ? winTable(board)
+    : h('p', { class: 'soft' }, 'Wins show up here after your first finished game.')));
+}
+// The best winning score of a game that was played to the end.
+function bestEver(game) {
+  const { record, score, name } = GAMES[game], games = S.games.filter(g => g.game === game && !g.ended && isDone(g)).map(g => ({ g, n: score(g, leaders(g)[0]) }));
+  if (!record || !games.length) return null;
+  const n = record(...games.map(x => x.n)), { g } = games.find(x => x.n === n);
+  return h('li', {}, h('div', { class: 'grow' }, `${name}: ${count(n, 'point')}`, h('small', {}, `${list(leaders(g).map(p => nameOf(g.players[p])))} · ${showDate(g.startedAt)}`)));
+}
+// Scores live only on this iPad, so say so once enough games would be lost.
+const REMIND_AFTER = 5;
+function backupReminder() {
+  const n = S.games.filter(g => isDone(g) && g.startedAt > S.backupAt).length;
+  return n >= REMIND_AFTER && h('div', { class: 'panel row' }, h('div', { class: 'grow' }, h('b', {}, S.backupAt ? `${n} games since your last backup` : `${n} games and no backup yet`), h('br'), 'Everything is kept only on this iPad.'), btn('Save a backup', saveBackup));
 }
 const PAGES = {
   Scores() {
     const going = S.games.filter(g => !isDone(g));
-    return [h('div', { class: 'row top' }, h('h1', {}, 'Game Scores')),
+    return [h('div', { class: 'row top' }, h('h1', {}, 'Game Scores')), backupReminder(),
       going.length > 0 && h('div', { class: 'panel' }, h('h2', {}, 'Still playing'), gameList(going)), h('p', { class: 'soft' }, 'Tap a game to see its total wins.'), ...Object.keys(GAMES).map(winBoard)];
   },
   Players() {
@@ -790,6 +841,12 @@ const PAGES = {
     const done = S.games.filter(isDone);
     return [h('div', { class: 'row top' }, h('h1', {}, 'History')), h('div', { class: 'panel' }, done.length ? gameList(done) : h('p', { class: 'soft' }, 'No finished games yet.'))];
   },
+  Stats() {
+    const done = S.games.filter(isDone), board = standings(done), best = Object.keys(GAMES).map(bestEver).filter(Boolean), hot = board.filter(x => x.now > 1);
+    return [h('div', { class: 'row top' }, h('h1', {}, 'Stats')),
+      h('div', { class: 'panel' }, h('h2', {}, 'All games together'), board.length ? winTable(board, [['Most wins in a row', 'longest']]) : h('p', { class: 'soft' }, 'Stats show up here after your first finished game.'), hot.map(x => h('p', {}, `${x.name} has won the last ${x.now} in a row.`))),
+      best.length > 0 && h('div', { class: 'panel' }, h('h2', {}, 'Best winning scores'), h('ul', {}, best), h('p', { class: 'soft' }, 'Games ended early are left out.'))];
+  },
   Rules() {
     return [h('div', { class: 'row top' }, h('h1', {}, 'Rules')), h('p', { class: 'soft' }, 'Tap a game to open its rules.'), ...Object.entries(GAMES).map(([game, { name }]) =>
       fold('rules', game, ...rulesFor(game), btn(S.notes?.[game] ? 'Change house rules' : 'Add house rules', () => editNotes(game), null, { 'aria-label': `House rules for ${name}` })))];
@@ -802,7 +859,18 @@ const PAGES = {
       h('div', { class: 'panel' }, h('h2', {}, 'Update the app'), h('p', {}, `This is version ${VERSION}. Updating keeps all your names and scores.`), btn('Check for updates', updateNow))];
   },
 };
+// Stops the iPad going dark while a game is being played. Older iPads cannot do this and carry on as before.
+let awake = null;
+function keepAwake() {
+  const g = S.games.find(g => g.id === openGame), want = !!g && !isDone(g) && document.visibilityState === 'visible';
+  if (want && !awake) {
+    const mine = awake = navigator.wakeLock?.request('screen').catch(() => null), gone = () => { if (awake === mine) awake = null; };
+    mine?.then(lock => lock ? lock.addEventListener('release', gone) : gone());
+  } else if (!want && awake) { awake.then(lock => lock?.release()); awake = null; }
+}
+document.addEventListener('visibilitychange', keepAwake);
 function render() {
+  keepAwake();
   const g = S.games.find(g => g.id === openGame);
   document.querySelector('main').replaceChildren(...(g ? GAMES[g.game].page(g) : PAGES[tab]()).filter(Boolean));
   document.querySelector('nav').replaceChildren(...Object.keys(PAGES).map(p => h('button', { type: 'button', 'aria-current': p === tab && 'page', onclick: () => goTo(p) }, p)));
