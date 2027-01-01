@@ -1,4 +1,4 @@
-const VERSION = 2; // same number as in sw.js
+const VERSION = 3; // same number as in sw.js
 const KEY = 'game-scores';
 
 // ---------- Five Crowns rules ----------
@@ -98,16 +98,17 @@ function scoreHand(id, round, p) {
   const tap = (card, by) => { cards[card] += by; typed.value = ''; show(); };
   const tiles = CARDS.map((name, card) => {
     const label = h('span'), add = h('button', { type: 'button', class: 'add', onclick: () => tap(card, 1) }, label, h('small', {}, card === round ? 'WILD · 20' : `${worth(card, round)} points`));
-    const less = h('button', { type: 'button', class: 'less', 'aria-label': `Remove one ${name}`, onclick: () => tap(card, -1) }, 'Remove one');
-    return { card, name, label, add, less, box: h('div', { class: 'card' }, add, less) };
+    const less = h('button', { type: 'button', class: 'less', 'aria-label': `Remove one ${name}`, onclick: () => tap(card, -1) }, '−');
+    const more = h('button', { type: 'button', class: 'more', 'aria-label': `Add one ${name}`, onclick: () => tap(card, 1) }, '+');
+    return { card, name, label, add, less, more, box: h('div', { class: 'card' }, add, h('div', { class: 'pm' }, less, more)) };
   });
   const clear = h('button', { type: 'button', onclick: () => { cards.fill(0); typed.value = ''; show(); } }, 'Clear');
   function show() {
-    for (const { card, name, label, add, less, box } of tiles) {
+    for (const { card, name, label, add, less, more, box } of tiles) {
       const n = cards[card];
       label.textContent = n ? `${name} ×${n}` : name;
-      add.disabled = held() >= dealt(round) || n >= copies(card);
-      less.hidden = !n;
+      add.disabled = more.disabled = held() >= dealt(round) || n >= copies(card);
+      less.disabled = !n;
       box.className = `card${n ? ' has' : ''}${card === round ? ' wild' : ''}`;
     }
     clear.disabled = !held() && !typed.value;

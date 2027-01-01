@@ -44,7 +44,7 @@ const shots = process.argv[2], read = f => fs.readFileSync(path.join(__dirname, 
   await tap('Score round 1'); await title('Ann: round 1');
   await tap('Save', box()); await box().getByText('or tap Went out').waitFor();
   await card('3', 'Joker', 'Joker'); await box().getByText('20 + 50 + 50 = 120').waitFor();
-  assert.equal(await box().locator('.add:enabled').count(), 0, 'a fourth card was allowed');
+  assert.equal(await box().locator('.add:enabled').count(), 0, 'a fourth card was allowed'); assert.equal(await box().locator('.more:enabled').count(), 0, 'a fourth card was allowed with +');
   await tap('Remove one Joker', box()); await box().getByText('20 + 50 = 70').waitFor();
   await tap('Save', box()); await title('<b>Bo</b>: round 1');
   await box().getByLabel('Or type the total').fill('151'); await tap('Save', box()); await box().getByText('from 0 to 150').waitFor();
@@ -57,7 +57,8 @@ const shots = process.argv[2], read = f => fs.readFileSync(path.join(__dirname, 
 
   // Undoing: Clear empties the hand, Back returns to a wrong "Went out", Erase makes a score blank again
   await tap('Score round 2'); await card('5', '5'); await tap('Clear', box()); await box().getByText('Tap each card left').waitFor();
-  assert.equal(await box().locator('.less:visible').count(), 0);
+  assert.equal(await box().locator('.less:enabled').count(), 0);
+  await tap('Add one King', box()); await tap('Add one King', box()); await tap('Remove one King', box()); await box().getByText('Total: 13').waitFor(); await tap('Clear', box());
   await tap('Went out: 0', box()); await title('<b>Bo</b>: round 2'); await tap('Back to Ann', box()); await title('Ann: round 2');
   await tap('Clear', box()); await card('5'); await tap('Save', box()); await title('<b>Bo</b>: round 2'); await tap('Cancel', box()); await closed();
   assert.deepEqual(await totals(), ['75', '25', '0']);
