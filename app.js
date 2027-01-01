@@ -1,4 +1,4 @@
-const VERSION = 17; // same number as in sw.js
+const VERSION = 18; // same number as in sw.js
 const KEY = 'game-scores';
 
 // ---------- Five Crowns rules ----------
@@ -361,7 +361,7 @@ function leaders(g) {
 }
 
 // ---------- storage ----------
-let S, tab = 'Scores', openGame = null, openRules = null;
+let S, tab = 'Scores', openGame = null;
 const load = () => JSON.parse(localStorage.getItem(KEY)) || { players: [], games: [], notes: {}, backupAt: 0 };
 // Reads again first, so a second open window cannot overwrite this one.
 function change(edit) {
@@ -760,18 +760,22 @@ async function updateNow() {
 
 // ---------- pages ----------
 const gameList = games => h('ul', {}, [...games].reverse().map(g => h('li', {}, h('div', { class: 'grow' }, isDone(g) ? `${winText(g)}${skunkText(g) && `. ${skunkText(g)}`}` : GAMES[g.game].status(g), h('small', {}, about(g))), btn(isDone(g) ? 'See scores' : 'Continue', () => goTo(isDone(g) ? 'History' : 'Scores', g.id), !isDone(g) && 'go'), btn('Delete', () => deleteGame(g), 'bad', { 'aria-label': `Delete ${about(g)}` }))));
+// One line per game that opens when tapped. One open at a time, and it stays open when the page is redrawn.
+const unfolded = {};
+const fold = (group, game, ...body) => h('details', { class: 'panel', name: group, open: unfolded[group] === game, ontoggle: e => { if (e.target.open) unfolded[group] = game; else if (unfolded[group] === game) unfolded[group] = null; } },
+  h('summary', {}, h('h2', {}, GAMES[game].name)), ...body);
 function winBoard(game) {
   const { name } = GAMES[game], done = S.games.filter(g => g.game === game && isDone(g));
   const board = S.players.map(p => ({ name: p.name, wins: done.filter(g => leaders(g).some(i => g.players[i] === p.id)).length, played: done.filter(g => g.players.includes(p.id)).length })).filter(x => x.played).sort((a, b) => b.wins - a.wins || a.played - b.played);
-  return h('div', { class: 'panel' }, h('div', { class: 'row top' }, h('h2', { class: 'grow' }, `Total wins: ${name}`), btn('New game', () => newGame(game), 'go', { 'aria-label': `New ${name} game` })), board.length ? h('table', { class: 'board' }, h('thead', {}, h('tr', {}, ['Player', 'Wins', 'Games played'].map(t => h('th', { scope: 'col' }, t)))),
+  return h('div', { class: 'foldrow' }, btn('New game', () => newGame(game), 'go', { 'aria-label': `New ${name} game` }), fold('wins', game, board.length ? h('table', { class: 'board' }, h('thead', {}, h('tr', {}, ['Player', 'Wins', 'Games played'].map(t => h('th', { scope: 'col' }, t)))),
       h('tbody', {}, board.map(x => h('tr', { class: x.wins > 0 && x.wins === board[0].wins && 'win' }, h('th', { scope: 'row' }, x.name), h('td', {}, String(x.wins)), h('td', {}, String(x.played))))))
-      : h('p', { class: 'soft' }, 'Wins show up here after your first finished game.'));
+      : h('p', { class: 'soft' }, 'Wins show up here after your first finished game.')));
 }
 const PAGES = {
   Scores() {
     const going = S.games.filter(g => !isDone(g));
     return [h('div', { class: 'row top' }, h('h1', {}, 'Game Scores')),
-      going.length > 0 && h('div', { class: 'panel' }, h('h2', {}, 'Still playing'), gameList(going)), ...Object.keys(GAMES).map(winBoard)];
+      going.length > 0 && h('div', { class: 'panel' }, h('h2', {}, 'Still playing'), gameList(going)), h('p', { class: 'soft' }, 'Tap a game to see its total wins.'), ...Object.keys(GAMES).map(winBoard)];
   },
   Players() {
     const edit = p => { const name = nameBox(p?.name); popup(p ? 'Change name' : 'Add a player', name, [['Save', () => addPlayer(name.value, p?.id), 'go']]); };
@@ -788,8 +792,7 @@ const PAGES = {
   },
   Rules() {
     return [h('div', { class: 'row top' }, h('h1', {}, 'Rules')), h('p', { class: 'soft' }, 'Tap a game to open its rules.'), ...Object.entries(GAMES).map(([game, { name }]) =>
-      // one open at a time, and it stays open when the page is redrawn after saving house rules
-      h('details', { class: 'panel', name: 'rules', open: game === openRules, ontoggle: e => { if (e.target.open) openRules = game; else if (openRules === game) openRules = null; } }, h('summary', {}, h('h2', {}, name)), rulesFor(game), btn(S.notes?.[game] ? 'Change house rules' : 'Add house rules', () => editNotes(game), null, { 'aria-label': `House rules for ${name}` })))];
+      fold('rules', game, ...rulesFor(game), btn(S.notes?.[game] ? 'Change house rules' : 'Add house rules', () => editNotes(game), null, { 'aria-label': `House rules for ${name}` })))];
   },
   Backup() {
     const file = h('input', { type: 'file', accept: '.txt,text/plain', hidden: true, 'aria-label': 'Backup file', onchange: async () => { const f = file.files[0]; file.value = ''; if (f) try { await restore(f); } catch (e) { toast(problem(e)); } } });

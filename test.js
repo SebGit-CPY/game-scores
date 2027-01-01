@@ -4,6 +4,8 @@ const assert = require('assert'), fs = require('fs'), path = require('path');
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
 const shots = process.argv[2], read = f => fs.readFileSync(path.join(__dirname, f), 'utf8');
 
+// Reads a table even when it is folded away.
+const rowsIn = table => table.locator('tbody tr').evaluateAll(rows => rows.map(r => [...r.children].map(c => c.textContent).join(' ')));
 const helpers = p => {
   const box = () => p.locator('dialog').last();
   const tap = (name, scope = p) => scope.getByRole('button', { name, exact: true }).click();
@@ -21,7 +23,7 @@ async function newerGames(ctx, url, errors) {
   const p = await ctx.newPage(); p.setDefaultTimeout(6000); p.on('pageerror', e => errors.push(e.message)); p.on('console', m => m.type() === 'error' && errors.push(m.text()));
   await p.goto(url); const { box, tap, card, title, closed, totals, shot, page } = helpers(p);
   const begin = async (game, names) => { await p.evaluate(([game, names]) => change(s => { s.players = ['Ann', 'Bo', 'Cy'].map(name => ({ id: name, name })); s.games.push({ id: game, game, startedAt: 1, players: names, ...GAMES[game].start(names, GAMES[game].option?.first) }); }), [game, names]); await p.evaluate(id => goTo('Scores', id), game); };
-  const wins = name => p.locator('.panel').filter({ hasText: `Total wins: ${name}` }).locator('tbody tr').allInnerTexts().then(r => r.map(t => t.replace(/\s+/g, ' ')));
+  const wins = name => rowsIn(p.locator('details').filter({ has: p.getByRole('heading', { name, exact: true }) }));
   const type = async n => { await box().getByLabel('Or type the total').fill(String(n)); await tap('Save', box()); await closed(); };
   const check = g => p.evaluate(g => GAMES[g.game].valid(g), g), saved = id => p.evaluate(id => S.games.find(g => g.id === id), id);
 
@@ -49,6 +51,13 @@ async function newerGames(ctx, url, errors) {
   await tap('New Farkle game'); const ones = box().getByLabel('Three 1s are worth'); assert.equal(await ones.inputValue(), '300'); await ones.selectOption('1000'); await shot('farkle-start'); await tap('Start', box()); await closed();
   await tap('Add turn for Ann'); await tap('Add one Three 1s', box()); await tap('Add one Single 5', box()); await box().getByText('= 1050').waitFor(); await tap('Save', box()); await closed(); assert.deepEqual(await scores(), ['1,050 ★', '0', '0']);
   await page('Scores'); await tap('New Farkle game'); assert.equal(await ones.inputValue(), '1000'); await tap('Cancel', box()); await closed();
+
+  // The main board folds up to one line per game, and New game does not open or close a line
+  await p.evaluate(() => { change(s => { s.games.pop(); }); goTo('Scores'); }); const openWins = () => p.locator('details[open] h2').allInnerTexts();
+  assert.deepEqual(await openWins(), []); assert(await p.evaluate(() => document.documentElement.scrollHeight <= innerHeight), 'the folded main board needs scrolling');
+  await tap('New Farkle game'); await tap('Cancel', box()); await closed(); assert.deepEqual(await openWins(), []);
+  await p.locator('summary').filter({ hasText: 'Farkle' }).click(); await p.getByRole('cell', { name: 'Cy' }).or(p.getByRole('rowheader', { name: 'Cy' })).waitFor(); assert.deepEqual(await openWins(), ['Farkle']);
+  await p.evaluate(() => toast('')); await shot('board-folded');
 
   // Phase 10: the phase has to be answered, going out finishes it, and rounds are added as needed
   await begin('phase-10', ['Ann', 'Bo']); await p.getByText('2 sets of 3').first().waitFor();
@@ -143,7 +152,7 @@ async function newerGames(ctx, url, errors) {
   }
   assert.deepEqual(await totals(), ['20 ★', '81', '120']); // Bo 25+20+9×4, Cy 20+10×8+20 in round 8
   await p.getByText('Ann won with 20 points').waitFor();
-  const board = async (n = 0) => (await p.locator('.board').nth(n).locator('tbody tr').allInnerTexts()).map(t => t.replace(/\s+/g, ' '));
+  const board = (n = 0) => rowsIn(p.locator('.board').nth(n));
   await page('Scores'); assert.deepEqual(await board(), ['Ann 1 1', '<b>Bo</b> 0 1', 'Cy 0 1']);
 
   // A tie gives both a win, and last time's players are already ticked
@@ -316,7 +325,7 @@ async function newerGames(ctx, url, errors) {
 
   // Works with no internet, then notices a new version
   await p.evaluate(() => navigator.serviceWorker.ready); await p.reload();
-  await ctx.setOffline(true); await p.reload(); await p.getByText('Total wins: Five Crowns').waitFor(); 
+  await ctx.setOffline(true); await p.reload(); await p.getByText('Tap a game to see its total wins').waitFor();
   await page('Backup'); await ctx.setOffline(false); down = true; await tap('Check for updates'); await p.getByText('Make sure the iPad is online').waitFor(); down = false;
   await tap('Check for updates'); await p.getByText('You have the newest version').waitFor();
   const before = await p.evaluate(k => localStorage.getItem(k), 'game-scores');
