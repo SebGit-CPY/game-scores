@@ -1,4 +1,4 @@
-const VERSION = 6; // same number as in sw.js
+const VERSION = 7; // same number as in sw.js
 const KEY = 'game-scores';
 
 // ---------- Five Crowns rules ----------
@@ -20,6 +20,29 @@ const MAX_GOAL = 15, goalOf = g => g.goal ?? 7; // games started in version 5 ha
 // ---------- every game ----------
 const whole = n => Number.isInteger(n) && n >= 0;
 const isEntry = x => x === null || (x && (whole(x.typed) || (x.typed == null && Array.isArray(x.cards) && x.cards.length === CARDS.length && x.cards.every(whole))));
+const RULES = {
+  'five-crowns': [
+    'Goal: have the lowest total after 11 rounds.',
+    'Deal 3 cards each in round 1, then one more card every round, up to 13.',
+    'Jokers are always wild. So is the card that matches the number dealt: 3s in round 1, 4s in round 2, up to Kings in round 11.',
+    'On your turn, take the top card of the deck or the discard pile, then discard one card.',
+    'Make books (3 or more of the same card) and runs (3 or more in a row in one suit). A wild can stand in for any card.',
+    'Go out when every card in your hand is in a book or a run, with one left to discard. Everyone else then gets one more turn.',
+    'Put down the books and runs you have. The cards left over count against you.',
+    'Points: jokers 50, that round\'s wild card 20, Jack 11, Queen 12, King 13, and the other cards their number.',
+  ],
+  'joker-rummy': [
+    'Goal: be the first to complete enough orange cards. The rule card says 5, and you choose the number when you start a game.',
+    'Everyone gets one orange card, kept secret, and 13 playing cards.',
+    'On your turn, take the top card of the deck or the discard pile, and end by discarding one card. With only one card left in your hand, you must take from the deck.',
+    'When you hold everything your orange card asks for, show it on your turn and lay those cards down. That is 1 point.',
+    'After that, you can lay down groups of 3 or more of a kind and add to sets already on the table, but not start new straights.',
+    'Jokers and 2s are wild, unless your orange card says no wilds. A set needs at least one card that is not wild. An Ace can be high or low in a straight.',
+    'A sun card is a free point. Put it with your completed cards and take a new orange card.',
+    'The round ends when someone plays their last card, or when everyone has completed their orange card.',
+    'Everyone is then dealt 13 new cards. If you completed your orange card you get a new one. If not, keep trying the same one. After three failed rounds you can swap it.',
+  ],
+};
 // start: what a new game holds. best: which score wins. valid: checks a game from a backup.
 const GAMES = {
   'five-crowns': {
@@ -44,7 +67,7 @@ function leaders(g) {
 
 // ---------- storage ----------
 let S, tab = 'Scores', openGame = null;
-const load = () => JSON.parse(localStorage.getItem(KEY)) || { players: [], games: [], backupAt: 0 };
+const load = () => JSON.parse(localStorage.getItem(KEY)) || { players: [], games: [], notes: {}, backupAt: 0 };
 // Reads again first, so a second open window cannot overwrite this one.
 function change(edit) {
   const s = load();
@@ -163,6 +186,13 @@ function deleteGame(g) {
   popup('Delete this game?', h('div', {}, h('p', {}, about(g)), h('p', {}, 'Its scores will be gone for good, and it will not count on the main board.')),
     [['Delete', () => { change(s => { s.games = s.games.filter(x => x.id !== g.id); }); goTo(isDone(g) ? 'History' : 'Scores'); }, 'bad']], 'Keep it');
 }
+const rulesFor = game => [h('ul', { class: 'rules' }, RULES[game].map(r => h('li', {}, r))), h('h3', {}, 'Our house rules'), h('p', { class: S.notes?.[game] ? 'notes' : 'soft' }, S.notes?.[game] || 'None yet. Add them on the Rules page.')];
+const rulesButton = g => btn('Rules', () => popup(`${GAMES[g.game].name} rules`, h('div', {}, rulesFor(g.game)), [], 'Close'));
+function editNotes(game) {
+  const box = h('textarea', { rows: 8, maxlength: 5000, 'aria-label': 'Our house rules' });
+  box.value = S.notes?.[game] || '';
+  popup(`${GAMES[game].name}: our house rules`, box, [['Save', () => change(s => { (s.notes ||= {})[game] = box.value.trim(); }), 'go']]);
+}
 // Ends a game before its natural finish, or carries on with one that was ended.
 const setEnded = (g, ended) => change(s => { gameIn(s, g.id).ended = ended; });
 const endButton = (g, whyNot) => g.ended ? btn('Keep playing', () => setEnded(g, false)) : !isDone(g) && btn('End game early', () => {
@@ -176,7 +206,7 @@ function jokerPage(g) {
     change(s => { const x = gameIn(s, g.id); x.points[p] = Math.min(goal, Math.max(0, x.points[p] + by)); });
     document.querySelectorAll(by > 0 ? '.more' : '.less')[p].focus(); // the page was redrawn
   };
-  return [h('div', { class: 'row top' }, h('h1', {}, 'Joker Rummy'), btn('Back', () => goTo(done ? 'History' : 'Scores'))),
+  return [h('div', { class: 'row top' }, h('h1', { class: 'grow' }, 'Joker Rummy'), rulesButton(g), btn('Back', () => goTo(done ? 'History' : 'Scores'))),
     done ? winPanel(g, 'Saved in History. You can still fix the points below.')
       : h('div', { class: 'panel' }, 'Tap + when someone completes their orange card, and for every sun they draw.'),
     h('div', { class: 'players' }, names.map((n, p) => {
@@ -192,7 +222,7 @@ function crownsPage(g) {
   // Totals are only fair to compare when everyone has played the same number of rounds.
   const even = done || (now > 0 && g.scores[now].every(x => x === null));
   const names = g.players.map(nameOf);
-  return [h('div', { class: 'row top' }, h('h1', {}, 'Five Crowns'), btn('Back', () => goTo(done ? 'History' : 'Scores'))),
+  return [h('div', { class: 'row top' }, h('h1', { class: 'grow' }, 'Five Crowns'), rulesButton(g), btn('Back', () => goTo(done ? 'History' : 'Scores'))),
     done ? winPanel(g, 'Saved in History. Tap any score to fix it.')
       : h('div', { class: 'panel row' }, h('div', { class: 'grow' }, h('h2', {}, `Round ${now + 1} of ${ROUNDS}`), `Deal ${dealt(now)} cards. ${wilds(now)}.`), btn(`Score round ${now + 1}`, () => scoreHand(g.id, now, g.scores[now].indexOf(null)), 'go')),
     h('div', { class: 'panel scroll' }, h('table', { class: 'sheet' },
@@ -220,6 +250,7 @@ async function saveBackup() {
 function checkBackup(b) {
   const text = t => typeof t === 'string' && t !== '', s = b?.state;
   const ok = b?.app === KEY && b.version === 1 && Array.isArray(s?.players) && Array.isArray(s.games) && Number.isFinite(s.backupAt)
+    && (s.notes == null || (typeof s.notes === 'object' && Object.values(s.notes).every(n => typeof n === 'string')))
     && s.players.every(p => text(p?.id) && text(p.name))
     && s.games.every(g => text(g?.id) && Object.hasOwn(GAMES, g.game) && Number.isFinite(g.startedAt)
       && Array.isArray(g.players) && g.players.length > 1 && g.players.every(id => s.players.some(p => p.id === id)) && (g.ended == null || typeof g.ended === 'boolean') && GAMES[g.game].valid(g));
@@ -230,7 +261,7 @@ async function restore(file) {
   let b; try { b = JSON.parse(await file.text()); } catch { /* checkBackup explains */ }
   const s = checkBackup(b);
   popup('Restore this backup?', h('p', {}, `It has ${count(s.players.length, 'player')} and ${count(s.games.length, 'game')}. Everything in the app now will be replaced, and this cannot be undone.`),
-    [['Replace everything', () => { change(now => Object.assign(now, s)); toast('Backup restored'); }, 'bad']]);
+    [['Replace everything', () => { change(now => Object.assign(now, { notes: {} }, s)); toast('Backup restored'); }, 'bad']]);
 }
 
 // ---------- updates ----------
@@ -277,10 +308,14 @@ const PAGES = {
     const done = S.games.filter(isDone);
     return [h('div', { class: 'row top' }, h('h1', {}, 'History')), h('div', { class: 'panel' }, done.length ? gameList(done) : h('p', { class: 'soft' }, 'No finished games yet.'))];
   },
+  Rules() {
+    return [h('div', { class: 'row top' }, h('h1', {}, 'Rules')), ...Object.entries(GAMES).map(([game, { name }]) =>
+      h('div', { class: 'panel' }, h('h2', {}, name), rulesFor(game), btn(S.notes?.[game] ? 'Change house rules' : 'Add house rules', () => editNotes(game), null, { 'aria-label': `House rules for ${name}` })))];
+  },
   Backup() {
     const file = h('input', { type: 'file', accept: '.txt,text/plain', hidden: true, 'aria-label': 'Backup file', onchange: async () => { const f = file.files[0]; file.value = ''; if (f) try { await restore(f); } catch (e) { toast(problem(e)); } } });
     return [h('div', { class: 'row top' }, h('h1', {}, 'Backup')),
-      h('div', { class: 'panel' }, h('h2', {}, 'Save a backup'), h('p', {}, 'Names and scores are kept only on this iPad. Save a copy somewhere else now and then, such as in your email.'), h('p', { class: 'soft' }, S.backupAt ? `Last backup: ${showDate(S.backupAt)}` : 'No backup yet.'), btn('Save a backup', saveBackup, 'go')),
+      h('div', { class: 'panel' }, h('h2', {}, 'Save a backup'), h('p', {}, 'Names, scores and house rules are kept only on this iPad. Save a copy somewhere else now and then, such as in your email.'), h('p', { class: 'soft' }, S.backupAt ? `Last backup: ${showDate(S.backupAt)}` : 'No backup yet.'), btn('Save a backup', saveBackup, 'go')),
       h('div', { class: 'panel' }, h('h2', {}, 'Restore a backup'), h('p', {}, 'Replaces everything in the app with what is in the backup file.'), btn('Choose a backup file', () => file.click()), file),
       h('div', { class: 'panel' }, h('h2', {}, 'Update the app'), h('p', {}, `This is version ${VERSION}. Updating keeps all your names and scores.`), btn('Check for updates', updateNow))];
   },

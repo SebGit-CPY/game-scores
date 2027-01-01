@@ -17,6 +17,7 @@ A score keeper for family card and board games, used by one person on an iPad. F
 - Each score saves as soon as it is entered. A game is finished when every box is filled, and can still be corrected.
 - Everyone tied for lowest gets a win. Only finished games count on the main board.
 - Any game can be ended early: the best score then wins and it counts. Five Crowns only between rounds.
+- The Rules page has a short summary of each game in our own words, plus house rules typed in by the family. Those stay on the device.
 - A player who has games can be renamed but not removed.
 - Data lives in localStorage on the device, with backup and restore through a file.
 

@@ -122,6 +122,12 @@ const shots = process.argv[2], read = f => fs.readFileSync(path.join(__dirname, 
   await tap('One less for Bo'); await p.getByText('Bo won with').waitFor({ state: 'detached' }); await tap('One more for Bo');
   for (let i = 0; i < 6; i++) await tap('One more for Ann');
   await p.getByText('Ann and Bo tied with 7 points').waitFor();
+  // House rules: typed once, shown on the Rules page and inside a game, and read as plain text
+  await page('Rules'); await p.getByText('jokers 50, that round').waitFor(); await tap('House rules for Joker Rummy');
+  await box().getByLabel('Our house rules').fill('Snacks first\n<b>No phones</b>'); await tap('Save', box()); await closed();
+  await p.locator('.notes').getByText('<b>No phones</b>').waitFor(); await shot('rules');
+  await page('History'); await tap('See scores', p.locator('li').first()); await tap('Rules', p.locator('main')); await box().getByText('Snacks first').waitFor(); await tap('Close', box()); await closed();
+
   // Ending early: the most points wins and it counts, and it can be taken back. The goal is remembered.
   await page('Scores'); await tap('New Joker Rummy game'); assert.equal(await goal().inputValue(), '7'); await goal().selectOption('3'); await tap('Start', box()); await closed();
   await tap('End game early'); await p.getByText('Nobody has a point yet').waitFor(); await tap('One more for Cy');
@@ -143,6 +149,8 @@ const shots = process.argv[2], read = f => fs.readFileSync(path.join(__dirname, 
   await page('Scores'); assert.deepEqual(await board(1), ['Ann 1 1', 'Bo 1 1', 'Cy 0 1']); assert.equal((await board())[0], 'Ann 2 2');
   await page('Backup'); const [both] = await Promise.all([p.waitForEvent('download'), tap('Save a backup')]);
   await give(fs.readFileSync(await both.path(), 'utf8')); await box().getByText('3 players and 3 games').waitFor(); await tap('Replace everything', box()); await closed();
+
+  assert.match(await p.evaluate(() => S.notes['joker-rummy']), /Snacks first/, 'house rules were lost in a backup');
 
   // Seven players fit on an upright iPad, and the score window needs no scrolling
   await page('Scores'); await tap('New Five Crowns game'); await box().getByLabel('Cy').check();
