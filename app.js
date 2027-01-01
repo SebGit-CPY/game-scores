@@ -1,4 +1,4 @@
-const VERSION = 19; // same number as in sw.js
+const VERSION = 20; // same number as in sw.js
 const KEY = 'game-scores';
 
 // ---------- Five Crowns rules ----------
@@ -84,7 +84,7 @@ const turnsDone = g => Math.min(...g.players.map((_, p) => filled(g, p)));
 // ---------- cribbage board ----------
 // moves lists every peg as [player, points], so Undo only has to drop the last one.
 const CRIB_GOAL = 121, PEG = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12], PEG_MORE = [11, 13, 14, 15, 16, 17, 18, 20, 21, 22, 23, 24, 28, 29]; // no hand can score 19, 25, 26 or 27
-// In teams of two, partners sit across from each other: players 0 and 2 against 1 and 3. Pegs and winner then count teams, not players.
+// In teams of two, players 0 and 2 play against 1 and 3. Pegs and winner then count teams, not players.
 const sideOf = (g, p) => g.teams ? p % 2 : p;
 const sideNames = g => g.teams ? [0, 1].map(t => list([t, t + 2].map(p => nameOf(g.players[p])))) : g.players.map(nameOf);
 const sideCount = g => g.teams ? 2 : g.players.length;
@@ -430,26 +430,35 @@ function startGame(game, players, answer) {
   goTo('Scores', id);
 }
 function newGame(game) {
-  const { name: title, max, option } = GAMES[game], order = [...(S.games.at(-1)?.players || [])], people = h('div'), seats = h('p', { class: 'soft', role: 'status' });
+  const { name: title, max, option } = GAMES[game], order = [...(S.games.at(-1)?.players || [])], people = h('div'), seats = h('div', { class: 'seats', role: 'status' });
   const tick = (p, on) => people.append(h('label', { class: 'pick' }, h('input', { type: 'checkbox', class: 'tick', value: p.id, checked: on, onchange: e => { if (e.target.checked) order.push(p.id); else order.splice(order.indexOf(p.id), 1); showSeats(); } }), p.name));
   S.players.forEach(p => tick(p, order.includes(p.id)));
   const before = S.games.findLast(g => g.game === game), answer = option && h('select', {}, option.choices.map(([value, text]) => h('option', { value }, text)));
   if (option) answer.value = (before && option.of(before)) ?? option.first; // same as last time
-  // The order they were ticked in is the order round the table.
+  // The order they were ticked in only matters for the deal. Teams are picked by choosing the first player's partner.
+  const teams = () => !!answer?.value.endsWith('-teams');
+  let partner = before?.teams && before.players.join() === order.join() ? order[2] : null; // same teams as last time
+  const inTeams = () => { const rest = order.slice(1).filter(id => id !== partner); return [order[0], rest[0], partner, rest[1]]; };
   function showSeats() {
     const names = order.map(nameOf);
-    seats.textContent = names.length < 2 ? 'Tick players in the order they sit.' : names.length === 4 && answer?.value.endsWith('-teams') ? `Teams: ${names[0]} and ${names[2]} against ${names[1]} and ${names[3]}. Wrong? Untick, then tick in the order you sit.`
-      : `Round the table: ${names.join(', ')}. To change it, untick and tick again.`;
+    if (!order.slice(1).includes(partner)) partner = null;
+    if (teams() && order.length !== 4) seats.replaceChildren('Tick the 4 people playing, then pick the teams here.');
+    else if (teams()) {
+      const [a, b, c, d] = partner ? inTeams().map(nameOf) : [];
+      seats.replaceChildren(h('b', {}, `Who is on ${names[0]}'s team?`), h('div', { class: 'row picks' }, order.slice(1).map(id => h('button', { type: 'button', 'aria-pressed': String(id === partner), onclick: () => { partner = id; showSeats(); seats.querySelector('[aria-pressed=true]').focus(); } }, nameOf(id)))),
+        partner ? `${a} and ${c} against ${b} and ${d}` : '');
+    } else seats.replaceChildren(GAMES[game].deals && names.length > 1 ? `The deal will go ${names.join(', then ')}. Not how you sit? Untick everyone, then tick them in the right order.` : '');
   }
   if (option) answer.onchange = showSeats;
   showSeats();
   const name = nameBox(), err = h('p', { class: 'err', role: 'alert' });
   const add = () => { try { const p = addPlayer(name.value); tick(p, true); order.push(p.id); showSeats(); name.value = err.textContent = ''; } catch (e) { err.textContent = problem(e); } };
   name.onkeydown = e => { if (e.key === 'Enter') add(); };
-  popup(`Who is playing ${title}?`, h('div', {}, [people, seats, h('div', { class: 'row' }, h('div', { class: 'grow' }, name), h('button', { type: 'button', onclick: add }, 'Add player')), err, option && h('label', { class: 'goal' }, option.label, answer)].filter(Boolean)), [['Start', () => {
+  popup(`Who is playing ${title}?`, h('div', {}, [people, h('div', { class: 'row' }, h('div', { class: 'grow' }, name), h('button', { type: 'button', onclick: add }, 'Add player')), err, option && h('label', { class: 'goal' }, option.label, answer), seats].filter(Boolean)), [['Start', () => {
     if (name.value.trim()) throw new Error(`Tap Add player to add ${name.value.trim()}, or clear the name.`);
     if (order.length < 2 || order.length > max) throw new Error(`Tick 2 to ${max} players.`);
-    startGame(game, order, answer?.value);
+    if (teams() && order.length === 4 && !partner) throw new Error(`Pick who is on ${nameOf(order[0])}'s team.`);
+    startGame(game, teams() && partner ? inTeams() : order, answer?.value);
   }, 'go']]);
 }
 

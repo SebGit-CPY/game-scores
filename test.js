@@ -88,9 +88,9 @@ async function extras(ctx, url, errors) {
   await p.evaluate(() => change(s => { s.players = ['Ann', 'Bo', 'Cy', 'Dee'].map(name => ({ id: name, name })); }));
 
   // Ticking sets the seats, and the deal goes round them
-  await tap('New Five Crowns game'); await box().getByText('Tick players in the order they sit').waitFor();
+  await tap('New Five Crowns game'); assert.equal(await p.locator('.seats').innerText(), '');
   for (const n of ['Cy', 'Ann', 'Bo']) await box().getByLabel(n).check();
-  await box().getByLabel('Ann').uncheck(); await box().getByLabel('Ann').check(); await box().getByText('Round the table: Cy, Bo, Ann.').waitFor(); await shot('seats');
+  await box().getByLabel('Ann').uncheck(); await box().getByLabel('Ann').check(); await box().getByText('The deal will go Cy, then Bo, then Ann.').waitFor(); await shot('seats');
   await tap('Start', box()); await closed(); assert.deepEqual((await game()).players, ['Cy', 'Bo', 'Ann']); assert.equal(await locks(), 1);
   await tap('Who goes first?'); await box().getByText(/^(Cy|Bo|Ann) goes first$/).waitFor(); await tap('Pick again', box()); await box().last().getByText(/goes first$/).waitFor(); await tap('Close', box()); await closed();
   await tap('Who deals?'); await tap('Bo', box()); await closed(); await p.getByText('Bo deals').waitFor();
@@ -103,13 +103,15 @@ async function extras(ctx, url, errors) {
   await p.getByText('Bo won with 0 points').waitFor(); assert.equal(await locks(), 0, 'the screen stays on after a game');
   await tap('Play again'); await p.getByText('Round 1 of 11').waitFor(); assert.deepEqual((await game()).players, ['Cy', 'Bo', 'Ann']); assert.equal(await p.evaluate(() => S.games.length), 2); await p.evaluate(() => { change(s => { s.games.pop(); }); goTo('Scores'); });
 
-  // Cribbage in teams: partners sit across, share a track, and both get the win
-  await tap('New Cribbage game'); await box().getByLabel('Where will you keep score?').selectOption('ipad-teams'); await tap('Start', box()); await box().getByText('need 4 players').waitFor();
-  await box().getByLabel('Dee').check(); await box().getByText('Teams: Cy and Ann against Bo and Dee').waitFor(); await tap('Start', box()); await closed();
+  // Cribbage in teams: pick the partner, share a track, and both get the win. No seating order is shown.
+  await tap('New Cribbage game'); await box().getByLabel('Where will you keep score?').selectOption('own'); assert.equal(await p.locator('.seats').innerText(), ''); await box().getByLabel('Where will you keep score?').selectOption('ipad-teams'); await box().getByText('Tick the 4 people').waitFor(); await tap('Start', box()); await box().getByText('need 4 players').waitFor();
+  await box().getByLabel('Dee').check(); await tap('Start', box()); await box().getByText("Pick who is on Cy's team.").waitFor();
+  await tap('Dee', box()); await box().getByText('Cy and Dee against Bo and Ann').waitFor(); await box().getByLabel('Dee').uncheck(); await box().getByLabel('Dee').check(); assert.equal(await box().locator('.picks [aria-pressed=true]').count(), 0);
+  await tap('Ann', box()); await box().getByText('Cy and Ann against Bo and Dee').waitFor(); await shot('teams-pick'); await tap('Start', box()); await closed();
   assert.equal(await p.locator('.lane').count(), 2); await tap('Bo and Dee scored 12'); for (let i = 0; i < 11; i++) await tap('Cy and Ann scored 12');
   await p.getByText('Cy and Ann won with 121 points').waitFor(); await p.getByText('Bo and Dee were double skunked.').waitFor(); await shot('teams'); const pegged = await game(); assert(await check(pegged)); assert(!await check({ ...pegged, moves: [[2, 1]] })); assert(!await check({ ...pegged, players: ['Ann', 'Bo'] }));
   await tap('Play again'); assert.equal((await game()).teams, true); await p.evaluate(() => { change(s => { s.games.pop(); }); goTo('Scores'); });
-  await tap('New Cribbage game'); await box().getByLabel('Where will you keep score?').selectOption('own-teams'); await tap('Start', box()); await closed(); await tap('Bo and Dee'); await p.getByRole('heading', { name: 'Bo and Dee won' }).waitFor(); assert(await check(await game())); assert(!await check({ ...await game(), winner: 2 }));
+  await tap('New Cribbage game'); await box().getByLabel('Where will you keep score?').selectOption('own-teams'); await box().getByText('Cy and Ann against Bo and Dee').waitFor(); await tap('Start', box()); await closed(); await tap('Bo and Dee'); await p.getByRole('heading', { name: 'Bo and Dee won' }).waitFor(); assert(await check(await game())); assert(!await check({ ...await game(), winner: 2 }));
 
   // Stats add up every game, and the reminder counts games since the last backup
   await page('Stats'); assert.deepEqual(await rowsIn(p.locator('.board')), ['Bo 2 3 1', 'Dee 1 2 1', 'Ann 1 3 1', 'Cy 1 3 1']); await p.getByText('Five Crowns: 0 points').waitFor(); assert.equal(await p.getByText('in a row.').count(), 0);
