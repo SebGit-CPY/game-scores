@@ -43,9 +43,9 @@ dialog { width:min(720px, 96vw); max-height:94dvh; overscroll-behavior:contain; 
 .acts { margin-top:18px; }
 .cards { display:grid; grid-template-columns:repeat(4, 1fr); gap:10px; margin-bottom:14px; }
 .card { display:flex; flex-direction:column; border:2px solid var(--line); border-radius:12px; overflow:hidden; } .card.has { border-color:var(--main); background:#e4e4f5; } .card.wild { background:var(--gold); }
-.card button { border:0; border-radius:0; background:none; padding:4px; } .card .add { min-height:78px; font-size:28px; line-height:1.15; color:var(--ink); } .card .less { min-height:46px; border-top:1px solid var(--line); font-size:24px; }
+.card button { border:0; border-radius:0; background:none; padding:4px; } .card .add { min-height:78px; font-size:28px; line-height:1.15; color:var(--ink); } .card .less { min-height:46px; border-top:1px solid var(--main); font-size:18px; } .card { min-height:130px; } .card .add { flex:1; }
 .card small { color:var(--ink); font-size:16px; } .card .add:disabled { opacity:.55; }
-.sum { font-size:24px; font-weight:700; min-height:34px; }
+.sum { font-size:24px; font-weight:700; margin:0; } .sumrow { flex-wrap:nowrap; margin-bottom:14px; }
 .tick { width:32px; height:32px; flex:none; accent-color:var(--main); } .pick { display:flex; gap:14px; align-items:center; min-height:52px; }
 #toast { position:fixed; left:50%; bottom:calc(96px + env(safe-area-inset-bottom)); transform:translateX(-50%); width:max-content; max-width:94vw; background:var(--ink); color:#fff; padding:14px 20px; border-radius:12px; } #toast:empty { display:none; }
 #update { position:sticky; top:0; z-index:1; display:flex; gap:16px; align-items:center; padding:10px 20px; background:var(--ink); color:#fff; }

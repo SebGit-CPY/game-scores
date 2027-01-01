@@ -45,7 +45,7 @@ const shots = process.argv[2], read = f => fs.readFileSync(path.join(__dirname, 
   await tap('Save', box()); await box().getByText('or tap Went out').waitFor();
   await card('3', 'Joker', 'Joker'); await box().getByText('20 + 50 + 50 = 120').waitFor();
   assert.equal(await box().locator('.add:enabled').count(), 0, 'a fourth card was allowed');
-  await tap('One less Joker', box()); await box().getByText('20 + 50 = 70').waitFor();
+  await tap('Remove one Joker', box()); await box().getByText('20 + 50 = 70').waitFor();
   await tap('Save', box()); await title('<b>Bo</b>: round 1');
   await box().getByLabel('Or type the total').fill('151'); await tap('Save', box()); await box().getByText('from 0 to 150').waitFor();
   await box().getByLabel('Or type the total').fill('25'); await tap('Save', box()); await title('Cy: round 1');
@@ -55,8 +55,17 @@ const shots = process.argv[2], read = f => fs.readFileSync(path.join(__dirname, 
   await tap('Score round 1'); await title('Cy: round 1'); await tap('Went out: 0', box()); await closed();
   assert.deepEqual(await totals(), ['70', '25', '0 ★']);
 
+  // Undoing: Clear empties the hand, Back returns to a wrong "Went out", Erase makes a score blank again
+  await tap('Score round 2'); await card('5', '5'); await tap('Clear', box()); await box().getByText('Tap each card left').waitFor();
+  assert.equal(await box().locator('.less:visible').count(), 0);
+  await tap('Went out: 0', box()); await title('<b>Bo</b>: round 2'); await tap('Back to Ann', box()); await title('Ann: round 2');
+  await tap('Clear', box()); await card('5'); await tap('Save', box()); await title('<b>Bo</b>: round 2'); await tap('Cancel', box()); await closed();
+  assert.deepEqual(await totals(), ['75', '25', '0']);
+  await tap('Ann, round 2: 5'); await tap('Erase score', box()); await closed();
+  assert.deepEqual(await totals(), ['70', '25', '0 ★']);
+
   // Fixing an old score opens the same cards and does not move on to another player
-  await tap('Ann, round 1: 70'); await box().getByText('20 + 50 = 70').waitFor(); await tap('One less Joker', box()); await tap('Save', box()); await closed();
+  await tap('Ann, round 1: 70'); await box().getByText('20 + 50 = 70').waitFor(); await tap('Remove one Joker', box()); await tap('Save', box()); await closed();
   assert.deepEqual(await totals(), ['20', '25', '0 ★']);
   assert(await p.getByRole('button', { name: 'Ann, round 3: no score' }).isDisabled());
 
@@ -64,7 +73,7 @@ const shots = process.argv[2], read = f => fs.readFileSync(path.join(__dirname, 
   for (let r = 2; r <= 11; r++) {
     await tap(`Score round ${r}`);
     await title(`Ann: round ${r}`);
-    if (r === 6) { await card('5', 'Jack', 'Jack', '8', 'Joker'); await box().getByText('5 + 20 + 11 + 11 + 50 = 97').waitFor(); await shot('hand'); for (const c of ['5', 'Jack', 'Jack', '8', 'Joker']) await tap(`One less ${c}`, box()); }
+    if (r === 6) { await card('5', 'Jack', 'Jack', '8', 'Joker'); await box().getByText('5 + 20 + 11 + 11 + 50 = 97').waitFor(); await shot('hand'); for (const c of ['5', 'Jack', 'Jack', '8', 'Joker']) await tap(`Remove one ${c}`, box()); }
     await tap('Went out: 0', box()); await title(`<b>Bo</b>: round ${r}`);
     await card('4'); await tap('Save', box()); await title(`Cy: round ${r}`);
     await card(r === 2 ? '4' : '10'); await tap('Save', box()); await closed();
