@@ -1,4 +1,4 @@
-const VERSION = 16; // same number as in sw.js
+const VERSION = 17; // same number as in sw.js
 const KEY = 'game-scores';
 
 // ---------- Five Crowns rules ----------
@@ -361,7 +361,7 @@ function leaders(g) {
 }
 
 // ---------- storage ----------
-let S, tab = 'Scores', openGame = null;
+let S, tab = 'Scores', openGame = null, openRules = null;
 const load = () => JSON.parse(localStorage.getItem(KEY)) || { players: [], games: [], notes: {}, backupAt: 0 };
 // Reads again first, so a second open window cannot overwrite this one.
 function change(edit) {
@@ -787,8 +787,9 @@ const PAGES = {
     return [h('div', { class: 'row top' }, h('h1', {}, 'History')), h('div', { class: 'panel' }, done.length ? gameList(done) : h('p', { class: 'soft' }, 'No finished games yet.'))];
   },
   Rules() {
-    return [h('div', { class: 'row top' }, h('h1', {}, 'Rules')), ...Object.entries(GAMES).map(([game, { name }]) =>
-      h('div', { class: 'panel' }, h('h2', {}, name), rulesFor(game), btn(S.notes?.[game] ? 'Change house rules' : 'Add house rules', () => editNotes(game), null, { 'aria-label': `House rules for ${name}` })))];
+    return [h('div', { class: 'row top' }, h('h1', {}, 'Rules')), h('p', { class: 'soft' }, 'Tap a game to open its rules.'), ...Object.entries(GAMES).map(([game, { name }]) =>
+      // one open at a time, and it stays open when the page is redrawn after saving house rules
+      h('details', { class: 'panel', name: 'rules', open: game === openRules, ontoggle: e => { if (e.target.open) openRules = game; else if (openRules === game) openRules = null; } }, h('summary', {}, h('h2', {}, name)), rulesFor(game), btn(S.notes?.[game] ? 'Change house rules' : 'Add house rules', () => editNotes(game), null, { 'aria-label': `House rules for ${name}` })))];
   },
   Backup() {
     const file = h('input', { type: 'file', accept: '.txt,text/plain', hidden: true, 'aria-label': 'Backup file', onchange: async () => { const f = file.files[0]; file.value = ''; if (f) try { await restore(f); } catch (e) { toast(problem(e)); } } });

@@ -184,8 +184,10 @@ async function newerGames(ctx, url, errors) {
   for (let i = 0; i < 6; i++) await tap('One more for Ann');
   await p.getByText('Ann and Bo tied with 7 points').waitFor();
   // House rules: typed once, shown on the Rules page and inside a game, and read as plain text
-  await page('Rules'); await p.evaluate(() => document.querySelectorAll('.panel')[1].scrollIntoView()); await shot('fullrules'); await p.getByText('Jokers are 50, that round').waitFor(); await tap('House rules for Jok-R-ummy');
-  await box().getByLabel('Our house rules').fill('Snacks first\n<b>No phones</b>'); await tap('Save', box()); await closed();
+  await page('Rules'); const openRules = () => p.locator('details[open] h2').allInnerTexts(), rulesOf = name => p.locator('summary').filter({ hasText: name }).click();
+  assert.deepEqual(await openRules(), []); assert(await p.evaluate(() => document.documentElement.scrollHeight <= innerHeight), 'the closed rules need scrolling'); await shot('rules-closed');
+  await rulesOf('Five Crowns'); await p.getByText('Jokers are 50, that round').waitFor(); await rulesOf('Yahtzee'); assert.deepEqual(await openRules(), ['Yahtzee']); await rulesOf('Jok-R-ummy'); assert.deepEqual(await openRules(), ['Jok-R-ummy']); await shot('fullrules'); await tap('House rules for Jok-R-ummy');
+  await box().getByLabel('Our house rules').fill('Snacks first\n<b>No phones</b>'); await tap('Save', box()); await closed(); assert.deepEqual(await openRules(), ['Jok-R-ummy']);
   await p.locator('.notes').getByText('<b>No phones</b>').waitFor(); await shot('rules');
   await page('History'); await tap('See scores', p.locator('li').first()); await tap('Rules', p.locator('main')); await box().getByText('Snacks first').waitFor(); await tap('Close', box()); await closed();
 
