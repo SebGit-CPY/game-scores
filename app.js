@@ -1,4 +1,4 @@
-const VERSION = 11; // same number as in sw.js
+const VERSION = 12; // same number as in sw.js
 const KEY = 'game-scores';
 
 // ---------- Five Crowns rules ----------
@@ -39,6 +39,15 @@ const extraPoints = (g, p) => g.boxes[p][YAHTZEE] === 50 ? g.extra[p] * 100 : 0;
 const yahtzeeTotal = (g, p) => sumOf(g.boxes[p]) + upperBonus(g, p) + extraPoints(g, p);
 const filled = (g, p) => g.boxes[p].filter(x => x !== null).length;
 const turnsDone = g => Math.min(...g.players.map((_, p) => filled(g, p)));
+
+// ---------- cribbage board ----------
+// moves lists every peg as [player, points], so Undo only has to drop the last one.
+const CRIB_GOAL = 121, PEG = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12], PEG_MORE = [11, 13, 14, 15, 16, 17, 18, 20, 21, 22, 23, 24, 28, 29]; // no hand can score 19, 25, 26 or 27
+function pegs(g) {
+  const front = g.players.map(() => 0), back = [...front];
+  for (const [p, n] of g.moves) { back[p] = front[p]; front[p] = Math.min(CRIB_GOAL, front[p] + n); }
+  return { front, back };
+}
 
 // ---------- every game ----------
 const whole = n => Number.isInteger(n) && n >= 0;
@@ -170,7 +179,7 @@ const RULES = {
     ],
   },
 };
-// start: what a new game holds. best: which score wins. valid: checks a game from a backup.
+// start: what a new game holds. option: a question asked when it starts, and how to read the answer from last time. best: which score wins. valid: checks a game from a backup.
 const GAMES = {
   'five-crowns': {
     name: 'Five Crowns', max: 7, best: Math.min, score: total, page: crownsPage,
@@ -179,8 +188,9 @@ const GAMES = {
     valid: g => Array.isArray(g.scores) && g.scores.length === ROUNDS && g.scores.every(row => Array.isArray(row) && row.length === g.players.length && row.every(isEntry)),
   },
   'joker-rummy': {
-    name: 'Jok-R-ummy', max: 8, goal: 5, best: Math.max, score: (g, p) => g.points[p], page: jokerPage,
-    start: (players, goal) => ({ points: players.map(() => 0), goal }),
+    name: 'Jok-R-ummy', max: 8,
+    option: { label: 'Completed sets needed to win', choices: upTo(1, MAX_GOAL).map(n => [n, String(n)]), first: 5, of: g => g.goal }, best: Math.max, score: (g, p) => g.points[p], page: jokerPage,
+    start: (players, goal) => ({ points: players.map(() => 0), goal: Number(goal) }),
     done: g => g.points.includes(goalOf(g)), status: g => `First to ${goalOf(g)}`,
     valid: g => Array.isArray(g.points) && g.points.length === g.players.length && whole(goalOf(g)) && goalOf(g) > 0 && goalOf(g) <= MAX_GOAL && g.points.every(n => whole(n) && n <= goalOf(g)),
   },
@@ -191,12 +201,15 @@ const GAMES = {
     valid: g => Array.isArray(g.boxes) && g.boxes.length === g.players.length && g.boxes.every(b => Array.isArray(b) && b.length === BOXES.length && b.every((x, i) => x === null || BOXES[i].choices.includes(x)))
       && Array.isArray(g.extra) && g.extra.length === g.players.length && g.extra.every(n => EXTRAS.includes(n)),
   },
-  // Points stay on the cribbage board. The app only keeps who won.
+  // With a real board the app only keeps who won. With the iPad as the board, moves holds the pegging.
   'cribbage': {
-    name: 'Cribbage', max: 4, best: Math.max, score: (g, p) => p === g.winner ? 1 : 0, page: cribbagePage, noPoints: true,
-    start: () => ({ winner: null }),
-    done: g => g.winner !== null, status: () => 'Waiting for a winner',
-    valid: g => g.winner === null || (whole(g.winner) && g.winner < g.players.length),
+    name: 'Cribbage', max: 4, best: Math.max, score: (g, p) => g.moves ? pegs(g).front[p] : p === g.winner ? 1 : 0,
+    page: g => g.moves ? pegPage(g) : cribbagePage(g), noPoints: g => !g.moves,
+    option: { label: 'Where will you keep score?', choices: [['own', 'On our own cribbage board'], ['ipad', 'On this iPad']], first: 'own', of: g => g.moves ? 'ipad' : 'own' },
+    start: (players, where) => where === 'ipad' ? { winner: null, moves: [] } : { winner: null },
+    done: g => g.moves ? pegs(g).front.includes(CRIB_GOAL) : g.winner !== null, status: g => g.moves ? `First to ${CRIB_GOAL}` : 'Waiting for a winner',
+    valid: g => g.moves == null ? g.winner === null || (whole(g.winner) && g.winner < g.players.length)
+      : g.winner === null && Array.isArray(g.moves) && g.moves.every(m => Array.isArray(m) && m.length === 2 && whole(m[0]) && m[0] < g.players.length && (PEG.includes(m[1]) || PEG_MORE.includes(m[1]))),
   },
 };
 const isDone = g => !!g.ended || GAMES[g.game].done(g);
@@ -254,27 +267,27 @@ const nameBox = (value = '') => h('input', { 'aria-label': 'Name', placeholder: 
 const showDate = at => new Date(at).toLocaleDateString(undefined, { weekday: 'short', month: 'long', day: 'numeric', year: 'numeric' });
 const list = names => names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 const winPanel = (g, hint) => h('div', { class: 'panel win' }, h('h2', {}, resultText(g)), g.ended ? `Ended early. ${hint}` : hint);
-const resultText = g => GAMES[g.game].noPoints ? winText(g) : `${winText(g)} with ${count(GAMES[g.game].score(g, leaders(g)[0]), 'point')}`;
+const resultText = g => GAMES[g.game].noPoints?.(g) ? winText(g) : `${winText(g)} with ${count(GAMES[g.game].score(g, leaders(g)[0]), 'point')}`;
 const winText = g => { const w = leaders(g).map(p => nameOf(g.players[p])); return w.length > 1 ? `${list(w)} tied` : `${w[0]} won`; };
 const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const goTo = (name, game = null) => { tab = name; openGame = game; render(); scrollTo(0, 0); };
 
 // ---------- playing ----------
 function newGame(game) {
-  const { name: title, max, start } = GAMES[game], last = S.games.at(-1)?.players || [], people = h('div');
+  const { name: title, max, start, option } = GAMES[game], last = S.games.at(-1)?.players || [], people = h('div');
   const tick = (p, on) => people.append(h('label', { class: 'pick' }, h('input', { type: 'checkbox', class: 'tick', value: p.id, checked: on }), p.name));
   S.players.forEach(p => tick(p, last.includes(p.id)));
-  const goal = GAMES[game].goal && h('select', {}, Array.from({ length: MAX_GOAL }, (_, i) => h('option', { value: i + 1 }, String(i + 1))));
-  if (goal) goal.value = S.games.findLast(g => g.game === game)?.goal ?? GAMES[game].goal; // same as last time
+  const before = S.games.findLast(g => g.game === game), answer = option && h('select', {}, option.choices.map(([value, text]) => h('option', { value }, text)));
+  if (option) answer.value = (before && option.of(before)) ?? option.first; // same as last time
   const name = nameBox(), err = h('p', { class: 'err', role: 'alert' });
   const add = () => { try { tick(addPlayer(name.value), true); name.value = err.textContent = ''; } catch (e) { err.textContent = problem(e); } };
   name.onkeydown = e => { if (e.key === 'Enter') add(); };
-  popup(`Who is playing ${title}?`, h('div', {}, [people, h('div', { class: 'row' }, h('div', { class: 'grow' }, name), h('button', { type: 'button', onclick: add }, 'Add player')), err, goal && h('label', { class: 'goal' }, 'Completed sets needed to win', goal)].filter(Boolean)), [['Start', () => {
+  popup(`Who is playing ${title}?`, h('div', {}, [people, h('div', { class: 'row' }, h('div', { class: 'grow' }, name), h('button', { type: 'button', onclick: add }, 'Add player')), err, option && h('label', { class: 'goal' }, option.label, answer)].filter(Boolean)), [['Start', () => {
     if (name.value.trim()) throw new Error(`Tap Add player to add ${name.value.trim()}, or clear the name.`);
     const players = [...people.querySelectorAll(':checked')].map(x => x.value);
     if (players.length < 2 || players.length > max) throw new Error(`Tick 2 to ${max} players.`);
     const id = crypto.randomUUID();
-    change(s => s.games.push({ id, game, startedAt: Date.now(), players, ...start(players, goal && Number(goal.value)) }));
+    change(s => s.games.push({ id, game, startedAt: Date.now(), players, ...start(players, answer?.value) }));
     goTo('Scores', id);
   }, 'go']]);
 }
@@ -357,6 +370,24 @@ function jokerPage(g) {
     })),
     h('p', { class: 'soft' }, `First to ${goal} wins.`),
     h('div', { class: 'row' }, endButton(g, !best && 'Nobody has a point yet. You can delete the game instead.'), btn('Delete this game', () => deleteGame(g), 'bad'))];
+}
+function pegPage(g) {
+  const names = g.players.map(nameOf), { front, back } = pegs(g), done = isDone(g), lead = leaders(g), last = g.moves.at(-1);
+  const peg = (p, n) => {
+    change(s => { const x = gameIn(s, g.id); if (!isDone(x)) x.moves.push([p, n]); });
+    document.getElementById(`peg-${p}-${n}`)?.focus(); // the page was redrawn
+  };
+  const hole = (p, at) => h('i', { class: at === front[p] ? 'front' : at === back[p] ? 'back' : at < front[p] && 'past' });
+  const track = p => h('div', { class: 'track', 'aria-hidden': 'true' }, upTo(0, 3).map(r => h('div', { class: 'holes' },
+    upTo(0, 5).map(five => h('span', {}, upTo(1, 5).map(i => hole(p, r * 30 + five * 5 + i)))), r < 3 ? h('b', {}, String((r + 1) * 30)) : h('b', { class: 'finish' }, hole(p, CRIB_GOAL)))));
+  return [h('div', { class: 'row top' }, h('h1', { class: 'grow' }, 'Cribbage'), rulesButton(g), btn('Back', () => goTo(done ? 'History' : 'Scores'))),
+    done && winPanel(g, 'Saved in History. Wrong tap? Use Undo.'),
+    h('div', { class: 'lanes' }, names.map((n, p) => h('div', { class: `panel lane lane${p}` },
+      h('div', { class: 'row lanehead' }, h('h2', { class: 'grow' }, n), last?.[0] === p && h('span', { class: 'soft' }, `+${last[1]}`), h('div', { class: 'pegscore', role: 'status', 'aria-label': `${n}: ${count(front[p], 'point')}` }, `${front[p]}${front[p] && lead.includes(p) ? ' ★' : ''}`)),
+      track(p), !done && h('div', { class: 'pegbuttons' }, PEG.map(v => btn(`+${v}`, () => peg(p, v), null, { id: `peg-${p}-${v}`, 'aria-label': `${n} scored ${v}` })),
+        btn('More', () => pickScore(`${n} scored`, 'The bigger hands. 29 is the highest there is.', PEG_MORE.map(v => [v]), null, v => peg(p, v)), null, { 'aria-label': `More scores for ${n}` }))))),
+    h('div', { class: 'row' }, btn(last ? `Undo ${names[last[0]]} +${last[1]}` : 'Undo', () => change(s => { const x = gameIn(s, g.id); x.moves.pop(); x.ended = false; }), null, { disabled: !last }),
+      endButton(g, !last && 'Nobody has a point yet. You can delete the game instead.'), btn('Delete this game', () => deleteGame(g), 'bad'))];
 }
 function cribbagePage(g) {
   const done = isDone(g);

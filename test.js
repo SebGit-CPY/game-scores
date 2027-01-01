@@ -185,12 +185,34 @@ const shots = process.argv[2], read = f => fs.readFileSync(path.join(__dirname, 
 
   // Cribbage: only who won, and a wrong tap can be changed or cleared
   await page('Scores'); await tap('New Cribbage game'); await tap('Start', box()); await closed();
-  await p.getByText('Who won?').waitFor(); await shot('cribbage'); await tap('Ann'); await p.getByRole('heading', { name: 'Ann won', exact: true }).waitFor();
+  await p.getByText('Who won?').waitFor(); await tap('Ann'); await p.getByRole('heading', { name: 'Ann won', exact: true }).waitFor();
   await tap('Ann ★'); await p.getByText('Who won?').waitFor(); await tap('Ann'); await tap('Bo'); await p.getByRole('heading', { name: 'Bo won', exact: true }).waitFor();
   await page('Scores'); assert.deepEqual(await board(3), ['Bo 1 1', 'Ann 0 1']);
   await page('Backup'); const [crib] = await Promise.all([p.waitForEvent('download'), tap('Save a backup')]), cribText = fs.readFileSync(await crib.path(), 'utf8');
   const nobody = JSON.parse(cribText); nobody.state.games.at(-1).winner = 2; await give(JSON.stringify(nobody)); await p.getByText('Nothing was changed').waitFor();
   await give(cribText); await box().getByText('3 players and 5 games').waitFor(); await tap('Cancel', box()); await closed();
+
+  // Cribbage on the iPad: two pegs each, undo, stops at 121
+  await page('Scores'); await tap('New Cribbage game'); const where = box().getByLabel('Where will you keep score?'); assert.equal(await where.inputValue(), 'own');
+  await where.selectOption('ipad'); await tap('Start', box()); await closed();
+  await tap('End game early'); await p.getByText('Nobody has a point yet').waitFor();
+  const laneScores = () => p.locator('.pegscore').allInnerTexts(), at = (lane, cls) => p.evaluate(([l, c]) => [...document.querySelectorAll(`.lane${l} .holes i`)].findIndex(i => i.className === c) + 1, [lane, cls]);
+  await tap('Ann scored 12'); await tap('Ann scored 8'); assert.deepEqual([await at(0, 'front'), await at(0, 'back'), await at(1, 'front')], [20, 12, 0]);
+  await tap('More scores for Bo'); assert.equal(await box().locator('xpath=.//button[text()="19"]').count(), 0); await box().locator('xpath=.//button[text()="29"]').click(); await closed();
+  assert.deepEqual(await laneScores(), ['20', '29 ★']); await tap('Undo Bo +29'); assert.deepEqual(await laneScores(), ['20 ★', '0']);
+  await p.reload(); await tap('Continue'); assert.deepEqual(await laneScores(), ['20 ★', '0']);
+  for (let i = 0; i < 6; i++) await tap('Bo scored 7');
+  await tap('Ann scored 3'); await shot('cribbage');
+  for (const width of [768, 810, 1080]) { await p.setViewportSize({ width, height: 1080 }); assert(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `cribbage board is too wide at ${width}`); }
+  await p.setViewportSize({ width: 810, height: 1080 });
+  for (let i = 0; i < 9; i++) await tap('Ann scored 10'); await tap('Ann scored 7'); // 23 + 90 + 7 = 120
+  assert.equal((await laneScores())[0], '120 ★'); await tap('Ann scored 12'); // stops at 121
+  await p.getByText('Ann won with 121 points').waitFor(); assert.equal(await at(0, 'front'), 121); assert.equal(await p.locator('.pegbuttons').count(), 0);
+  await tap('Undo Ann +12'); assert.equal((await laneScores())[0], '120 ★'); await tap('Ann scored 1'); await p.getByText('Ann won with 121 points').waitFor();
+  await page('Scores'); assert.deepEqual(await board(3), ['Ann 1 2', 'Bo 1 2']);
+  await page('Backup'); const [pegged] = await Promise.all([p.waitForEvent('download'), tap('Save a backup')]), pegText = fs.readFileSync(await pegged.path(), 'utf8');
+  const wrongPeg = JSON.parse(pegText); wrongPeg.state.games.at(-1).moves[0] = [5, 2]; await give(JSON.stringify(wrongPeg)); await p.getByText('Nothing was changed').waitFor();
+  await give(pegText); await box().getByText('3 players and 6 games').waitFor(); await tap('Cancel', box()); await closed();
 
   // Seven players fit on an upright iPad, and the score window needs no scrolling
   await page('Scores'); await tap('New Five Crowns game'); await box().getByLabel('Cy').check();
@@ -218,7 +240,7 @@ const shots = process.argv[2], read = f => fs.readFileSync(path.join(__dirname, 
   await page('Backup'); await Promise.all([p.waitForEvent('load'), tap('Check for updates')]); assert.equal(await p.locator('#update').count(), 0);
 
   if (shots) { // made-up game for pictures
-    await p.evaluate(() => { change(s => { s.games = s.games.slice(0, 5); const g = structuredClone(s.games[0]); g.id = 'pic'; g.scores = g.scores.map((_, r) => r < 5 ? [[12, 0, 31], [0, 18, 24], [27, 40, 0], [0, 9, 33], [16, 0, 21]][r].map(typed => ({ typed })) : [null, null, null]); s.games.push(g); }); goTo('Scores'); });
+    await p.evaluate(() => { change(s => { s.games = s.games.slice(0, 6); const g = structuredClone(s.games[0]); g.id = 'pic'; g.scores = g.scores.map((_, r) => r < 5 ? [[12, 0, 31], [0, 18, 24], [27, 40, 0], [0, 9, 33], [16, 0, 21]][r].map(typed => ({ typed })) : [null, null, null]); s.games.push(g); }); goTo('Scores'); });
     await shot('board'); await page('Backup'); await shot('backup'); await page('Scores'); await tap('Continue'); await shot('game');
     await p.evaluate(() => { const g = S.games.find(g => g.game === 'joker-rummy'); change(s => { Object.assign(s.games.find(x => x.id === g.id), { points: [4, 2, 3] }); }); goTo('Scores', g.id); }); await shot('joker');
   }
