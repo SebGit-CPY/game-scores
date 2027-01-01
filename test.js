@@ -110,7 +110,8 @@ const shots = process.argv[2], read = f => fs.readFileSync(path.join(__dirname, 
   await page('Scores'); assert.equal((await board()).length, 3); assert.equal((await board())[0], 'Ann 2 2');
 
   // Joker Rummy: first to 7 wins, a wrong tap can be taken back, and it has its own board
-  await tap('New Joker Rummy game'); await box().getByLabel('Cy').check(); await tap('Start', box()); await closed();
+  await tap('New Joker Rummy game'); await box().getByLabel('Cy').check(); const goal = () => box().getByLabel('Completed sets needed to win');
+  assert.equal(await goal().inputValue(), '5'); await shot('start'); await goal().selectOption('7'); await tap('Start', box()); await closed();
   const pts = () => p.locator('.points').allInnerTexts();
   assert(await p.getByRole('button', { name: 'One less for Ann' }).isDisabled());
   for (const n of ['Ann', 'Bo', 'Bo', 'Bo', 'Cy']) await tap(`One more for ${n}`);
@@ -121,6 +122,24 @@ const shots = process.argv[2], read = f => fs.readFileSync(path.join(__dirname, 
   await tap('One less for Bo'); await p.getByText('Bo won with').waitFor({ state: 'detached' }); await tap('One more for Bo');
   for (let i = 0; i < 6; i++) await tap('One more for Ann');
   await p.getByText('Ann and Bo tied with 7 points').waitFor();
+  // Ending early: the most points wins and it counts, and it can be taken back. The goal is remembered.
+  await page('Scores'); await tap('New Joker Rummy game'); assert.equal(await goal().inputValue(), '7'); await goal().selectOption('3'); await tap('Start', box()); await closed();
+  await tap('End game early'); await p.getByText('Nobody has a point yet').waitFor(); await tap('One more for Cy');
+  await tap('End game early'); await box().getByText('Cy won with 1 point.').waitFor(); await tap('End game', box()); await closed();
+  await p.getByText('Ended early').waitFor(); await page('Scores'); assert.deepEqual(await board(1), ['Ann 1 2', 'Bo 1 2', 'Cy 1 2']);
+  await page('History'); await tap('See scores', p.locator('li').first()); await tap('Keep playing'); await p.getByText('Tap + when').waitFor();
+  await tap('One more for Ann'); await tap('One more for Ann'); await tap('One more for Ann'); await p.getByText('Ann won with 3 points').waitFor();
+  assert.equal(await p.getByRole('button', { name: 'End game early' }).count(), 0); await tap('Delete this game'); await tap('Delete', box()); await closed();
+  assert.equal(await p.evaluate(() => isDone({ game: 'joker-rummy', players: ['a', 'b'], points: [6, 0] }) || !isDone({ game: 'joker-rummy', players: ['a', 'b'], points: [7, 0] })), false, 'a game from version 5 goes to 7');
+
+  // Five Crowns ends early only between rounds
+  await page('Scores'); await tap('New Five Crowns game'); await tap('Start', box()); await closed();
+  await tap('End game early'); await p.getByText('Finish scoring this round first').waitFor();
+  await tap('Score round 1'); await card('3'); await tap('Save', box()); await title('Bo: round 1'); await tap('Went out: 0', box()); await title('Cy: round 1'); await card('King'); await tap('Save', box()); await closed();
+  await tap('End game early'); await box().getByText('Bo won with 0 points').waitFor(); await tap('End game', box()); await closed();
+  await p.getByText('Ended early').waitFor(); assert.deepEqual(await totals(), ['20', '0 ★', '13']);
+  await tap('Keep playing'); await p.getByRole('button', { name: 'Score round 2' }).waitFor(); await tap('Delete this game'); await tap('Delete', box()); await closed();
+
   await page('Scores'); assert.deepEqual(await board(1), ['Ann 1 1', 'Bo 1 1', 'Cy 0 1']); assert.equal((await board())[0], 'Ann 2 2');
   await page('Backup'); const [both] = await Promise.all([p.waitForEvent('download'), tap('Save a backup')]);
   await give(fs.readFileSync(await both.path(), 'utf8')); await box().getByText('3 players and 3 games').waitFor(); await tap('Replace everything', box()); await closed();

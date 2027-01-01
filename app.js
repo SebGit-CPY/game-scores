@@ -1,4 +1,4 @@
-const VERSION = 5; // same number as in sw.js
+const VERSION = 6; // same number as in sw.js
 const KEY = 'game-scores';
 
 // ---------- Five Crowns rules ----------
@@ -15,7 +15,7 @@ const wilds = round => CARDS[round] + 's are wild';
 const total = (g, p) => g.scores.reduce((t, row, r) => t + (row[p] ? points(row[p], r) : 0), 0);
 const currentRound = g => g.scores.findIndex(row => row.includes(null)); // -1 when the game is finished
 
-const JOKER_GOAL = 7; // Joker Rummy points needed to win
+const MAX_GOAL = 15, goalOf = g => g.goal ?? 7; // games started in version 5 had no choice and went to 7
 
 // ---------- every game ----------
 const whole = n => Number.isInteger(n) && n >= 0;
@@ -29,13 +29,13 @@ const GAMES = {
     valid: g => Array.isArray(g.scores) && g.scores.length === ROUNDS && g.scores.every(row => Array.isArray(row) && row.length === g.players.length && row.every(isEntry)),
   },
   'joker-rummy': {
-    name: 'Joker Rummy', max: 8, best: Math.max, score: (g, p) => g.points[p], page: jokerPage,
-    start: players => ({ points: players.map(() => 0) }),
-    done: g => g.points.includes(JOKER_GOAL), status: () => `First to ${JOKER_GOAL} points`,
-    valid: g => Array.isArray(g.points) && g.points.length === g.players.length && g.points.every(n => whole(n) && n <= JOKER_GOAL),
+    name: 'Joker Rummy', max: 8, goal: 5, best: Math.max, score: (g, p) => g.points[p], page: jokerPage,
+    start: (players, goal) => ({ points: players.map(() => 0), goal }),
+    done: g => g.points.includes(goalOf(g)), status: g => `First to ${goalOf(g)}`,
+    valid: g => Array.isArray(g.points) && g.points.length === g.players.length && whole(goalOf(g)) && goalOf(g) > 0 && goalOf(g) <= MAX_GOAL && g.points.every(n => whole(n) && n <= goalOf(g)),
   },
 };
-const isDone = g => GAMES[g.game].done(g);
+const isDone = g => !!g.ended || GAMES[g.game].done(g);
 // Player numbers with the best score, so a tie gives more than one.
 function leaders(g) {
   const { score, best } = GAMES[g.game], scores = g.players.map((_, p) => score(g, p)), top = best(...scores);
@@ -89,7 +89,8 @@ function popup(title, body, actions, cancel = 'Cancel') {
 const nameBox = (value = '') => h('input', { 'aria-label': 'Name', placeholder: 'Name', maxlength: 20, autocomplete: 'off', value });
 const showDate = at => new Date(at).toLocaleDateString(undefined, { weekday: 'short', month: 'long', day: 'numeric', year: 'numeric' });
 const list = names => names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
-const winPanel = (g, hint) => h('div', { class: 'panel win' }, h('h2', {}, `${winText(g)} with ${count(GAMES[g.game].score(g, leaders(g)[0]), 'point')}`), hint);
+const winPanel = (g, hint) => h('div', { class: 'panel win' }, h('h2', {}, resultText(g)), g.ended ? `Ended early. ${hint}` : hint);
+const resultText = g => `${winText(g)} with ${count(GAMES[g.game].score(g, leaders(g)[0]), 'point')}`;
 const winText = g => { const w = leaders(g).map(p => nameOf(g.players[p])); return w.length > 1 ? `${list(w)} tied` : `${w[0]} won`; };
 const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const goTo = (name, game = null) => { tab = name; openGame = game; render(); scrollTo(0, 0); };
@@ -99,15 +100,17 @@ function newGame(game) {
   const { name: title, max, start } = GAMES[game], last = S.games.at(-1)?.players || [], people = h('div');
   const tick = (p, on) => people.append(h('label', { class: 'pick' }, h('input', { type: 'checkbox', class: 'tick', value: p.id, checked: on }), p.name));
   S.players.forEach(p => tick(p, last.includes(p.id)));
+  const goal = GAMES[game].goal && h('select', {}, Array.from({ length: MAX_GOAL }, (_, i) => h('option', { value: i + 1 }, String(i + 1))));
+  if (goal) goal.value = S.games.findLast(g => g.game === game)?.goal ?? GAMES[game].goal; // same as last time
   const name = nameBox(), err = h('p', { class: 'err', role: 'alert' });
   const add = () => { try { tick(addPlayer(name.value), true); name.value = err.textContent = ''; } catch (e) { err.textContent = problem(e); } };
   name.onkeydown = e => { if (e.key === 'Enter') add(); };
-  popup(`Who is playing ${title}?`, h('div', {}, people, h('div', { class: 'row' }, h('div', { class: 'grow' }, name), h('button', { type: 'button', onclick: add }, 'Add player')), err), [['Start', () => {
+  popup(`Who is playing ${title}?`, h('div', {}, [people, h('div', { class: 'row' }, h('div', { class: 'grow' }, name), h('button', { type: 'button', onclick: add }, 'Add player')), err, goal && h('label', { class: 'goal' }, 'Completed sets needed to win', goal)].filter(Boolean)), [['Start', () => {
     if (name.value.trim()) throw new Error(`Tap Add player to add ${name.value.trim()}, or clear the name.`);
     const players = [...people.querySelectorAll(':checked')].map(x => x.value);
     if (players.length < 2 || players.length > max) throw new Error(`Tick 2 to ${max} players.`);
     const id = crypto.randomUUID();
-    change(s => s.games.push({ id, game, startedAt: Date.now(), players, ...start(players) }));
+    change(s => s.games.push({ id, game, startedAt: Date.now(), players, ...start(players, goal && Number(goal.value)) }));
     goTo('Scores', id);
   }, 'go']]);
 }
@@ -160,26 +163,32 @@ function deleteGame(g) {
   popup('Delete this game?', h('div', {}, h('p', {}, about(g)), h('p', {}, 'Its scores will be gone for good, and it will not count on the main board.')),
     [['Delete', () => { change(s => { s.games = s.games.filter(x => x.id !== g.id); }); goTo(isDone(g) ? 'History' : 'Scores'); }, 'bad']], 'Keep it');
 }
+// Ends a game before its natural finish, or carries on with one that was ended.
+const setEnded = (g, ended) => change(s => { gameIn(s, g.id).ended = ended; });
+const endButton = (g, whyNot) => g.ended ? btn('Keep playing', () => setEnded(g, false)) : !isDone(g) && btn('End game early', () => {
+  if (whyNot) throw new Error(whyNot);
+  popup('End this game now?', h('p', {}, `${resultText(g)}. It will count on the main board.`), [['End game', () => setEnded(g, true), 'go']], 'Keep playing');
+});
 // A point for each orange card completed and each sun drawn.
 function jokerPage(g) {
-  const names = g.players.map(nameOf), lead = leaders(g), best = g.points[lead[0]], done = isDone(g);
+  const names = g.players.map(nameOf), lead = leaders(g), best = g.points[lead[0]], done = isDone(g), goal = goalOf(g);
   const bump = (p, by) => {
-    change(s => { const x = gameIn(s, g.id); x.points[p] = Math.min(JOKER_GOAL, Math.max(0, x.points[p] + by)); });
+    change(s => { const x = gameIn(s, g.id); x.points[p] = Math.min(goal, Math.max(0, x.points[p] + by)); });
     document.querySelectorAll(by > 0 ? '.more' : '.less')[p].focus(); // the page was redrawn
   };
   return [h('div', { class: 'row top' }, h('h1', {}, 'Joker Rummy'), btn('Back', () => goTo(done ? 'History' : 'Scores'))),
-    done ? winPanel(g, 'Saved in History. If someone else got a point on the same deal, add it below. Everyone who reached 7 wins.')
+    done ? winPanel(g, 'Saved in History. You can still fix the points below.')
       : h('div', { class: 'panel' }, 'Tap + when someone completes their orange card, and for every sun they draw.'),
     h('div', { class: 'players' }, names.map((n, p) => {
       const first = best > 0 && lead.includes(p);
       return h('div', { class: `card${first ? ' wild' : ''}` }, h('h2', {}, n), h('div', { class: 'points', role: 'status', 'aria-label': `${n}: ${count(g.points[p], 'point')}` }, `${g.points[p]}${first ? ' ★' : ''}`),
-        h('div', { class: 'pm' }, btn('−', () => bump(p, -1), 'less', { 'aria-label': `One less for ${n}`, disabled: !g.points[p] }), btn('+', () => bump(p, 1), 'more', { 'aria-label': `One more for ${n}`, disabled: g.points[p] >= JOKER_GOAL })));
+        h('div', { class: 'pm' }, btn('−', () => bump(p, -1), 'less', { 'aria-label': `One less for ${n}`, disabled: !g.points[p] }), btn('+', () => bump(p, 1), 'more', { 'aria-label': `One more for ${n}`, disabled: g.points[p] >= goal })));
     })),
-    h('p', { class: 'soft' }, `First to ${JOKER_GOAL} points wins.`),
-    btn('Delete this game', () => deleteGame(g), 'bad')];
+    h('p', { class: 'soft' }, `First to ${goal} wins.`),
+    h('div', { class: 'row' }, endButton(g, !best && 'Nobody has a point yet. You can delete the game instead.'), btn('Delete this game', () => deleteGame(g), 'bad'))];
 }
 function crownsPage(g) {
-  const now = currentRound(g), done = now < 0, lead = leaders(g);
+  const done = isDone(g), now = done ? -1 : currentRound(g), lead = leaders(g);
   // Totals are only fair to compare when everyone has played the same number of rounds.
   const even = done || (now > 0 && g.scores[now].every(x => x === null));
   const names = g.players.map(nameOf);
@@ -192,7 +201,7 @@ function crownsPage(g) {
         btn(x ? String(points(x, r)) : '–', () => scoreHand(g.id, r, p), null, { disabled: !x && r !== now, 'aria-label': `${names[p]}, round ${r + 1}: ${x ? points(x, r) : 'no score'}` })))))),
       h('tfoot', {}, h('tr', {}, h('th', { scope: 'row' }, 'Total'), names.map((_, p) => { const first = even && lead.includes(p); return h('td', { class: first && 'lead' }, `${total(g, p)}${first ? ' ★' : ''}`); }))))),
     h('p', { class: 'soft' }, 'Lowest total wins. Tap a score to fix it.'),
-    btn('Delete this game', () => deleteGame(g), 'bad')];
+    h('div', { class: 'row' }, endButton(g, !even && 'Finish scoring this round first, so everyone has played the same number.'), btn('Delete this game', () => deleteGame(g), 'bad'))];
 }
 
 // ---------- backup ----------
@@ -213,7 +222,7 @@ function checkBackup(b) {
   const ok = b?.app === KEY && b.version === 1 && Array.isArray(s?.players) && Array.isArray(s.games) && Number.isFinite(s.backupAt)
     && s.players.every(p => text(p?.id) && text(p.name))
     && s.games.every(g => text(g?.id) && Object.hasOwn(GAMES, g.game) && Number.isFinite(g.startedAt)
-      && Array.isArray(g.players) && g.players.length > 1 && g.players.every(id => s.players.some(p => p.id === id)) && GAMES[g.game].valid(g));
+      && Array.isArray(g.players) && g.players.length > 1 && g.players.every(id => s.players.some(p => p.id === id)) && (g.ended == null || typeof g.ended === 'boolean') && GAMES[g.game].valid(g));
   if (!ok) throw new Error('That is not a Game Scores backup, or it is damaged. Nothing was changed.');
   return s;
 }
