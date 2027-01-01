@@ -13,6 +13,8 @@ A score keeper for family card and board games, used by one person on an iPad. F
 
 **Yahtzee (printed rules):** a full score card per player, one column each. Tap a box, then tap one of the scores that box can hold. The app adds the 35 bonus at 63 and 100 for each extra Yahtzee. It does not check the dice or enforce which box an extra Yahtzee goes in. Highest total wins.
 
+**Cribbage:** points stay on the cribbage board. The app only records who played and the one player who won.
+
 **Decisions**
 - Tap a card once for each copy held. Never more cards than were dealt, 10 of a rank or 6 jokers (two decks).
 - A typed total can be used instead. "Went out" scores 0.

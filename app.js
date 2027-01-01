@@ -1,4 +1,4 @@
-const VERSION = 10; // same number as in sw.js
+const VERSION = 11; // same number as in sw.js
 const KEY = 'game-scores';
 
 // ---------- Five Crowns rules ----------
@@ -81,6 +81,30 @@ const RULES = {
       'You still fill in a box for that roll. Use the upper box for that number if it is empty.',
       'If it is already used, fill any empty lower box. Full house, small straight and large straight then score their full points.',
       'If the lower section is full too, put a 0 in an empty upper box.',
+    ],
+  },
+  'cribbage': {
+    'Goal': ['Be the first to 121 points on the cribbage board. The game stops as soon as someone gets there.'],
+    'The deal': [
+      'Cut the cards to pick the first dealer. The lowest card deals, and the deal passes to the left each hand.',
+      '2 players: deal 6 cards each, and everyone puts 2 in the crib. 3 players: deal 5 each and 1 to the crib, and everyone puts in 1. 4 players: deal 5 each, and everyone puts in 1.',
+      'The crib is an extra hand that belongs to the dealer.',
+      'Cut the deck and turn one card face up. This is the starter. If it is a Jack, the dealer gets 2.',
+    ],
+    'Playing the cards': [
+      'Starting to the left of the dealer, take turns putting down a card and saying the running total. Aces are 1, and face cards are 10.',
+      'The total cannot go over 31. If you cannot play, say "go". Whoever plays the last card before that gets 1.',
+      'After 31 or a go, start again from 0 until all the cards are played. The very last card gets 1.',
+      'Reaching exactly 15 gets 2. Reaching exactly 31 gets 2.',
+      'A pair gets 2, three of a kind 6, and four of a kind 12.',
+      'A run of 3 or more in a row gets 1 for each card. The cards can be played in any order.',
+    ],
+    'Counting the hands': [
+      'The player to the left of the dealer counts first, the dealer counts last, and then the dealer counts the crib. The starter counts as part of every hand.',
+      'Each group of cards that adds up to 15 gets 2. Each pair gets 2.',
+      'Each run of 3 or more gets 1 for each card.',
+      '4 cards in your hand of the same suit get 4, or 5 if the starter matches too. In the crib, all 5 have to match.',
+      'A Jack in your hand with the same suit as the starter gets 1.',
     ],
   },
   'joker-rummy': {
@@ -167,6 +191,13 @@ const GAMES = {
     valid: g => Array.isArray(g.boxes) && g.boxes.length === g.players.length && g.boxes.every(b => Array.isArray(b) && b.length === BOXES.length && b.every((x, i) => x === null || BOXES[i].choices.includes(x)))
       && Array.isArray(g.extra) && g.extra.length === g.players.length && g.extra.every(n => EXTRAS.includes(n)),
   },
+  // Points stay on the cribbage board. The app only keeps who won.
+  'cribbage': {
+    name: 'Cribbage', max: 4, best: Math.max, score: (g, p) => p === g.winner ? 1 : 0, page: cribbagePage, noPoints: true,
+    start: () => ({ winner: null }),
+    done: g => g.winner !== null, status: () => 'Waiting for a winner',
+    valid: g => g.winner === null || (whole(g.winner) && g.winner < g.players.length),
+  },
 };
 const isDone = g => !!g.ended || GAMES[g.game].done(g);
 // Player numbers with the best score, so a tie gives more than one.
@@ -223,7 +254,7 @@ const nameBox = (value = '') => h('input', { 'aria-label': 'Name', placeholder: 
 const showDate = at => new Date(at).toLocaleDateString(undefined, { weekday: 'short', month: 'long', day: 'numeric', year: 'numeric' });
 const list = names => names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 const winPanel = (g, hint) => h('div', { class: 'panel win' }, h('h2', {}, resultText(g)), g.ended ? `Ended early. ${hint}` : hint);
-const resultText = g => `${winText(g)} with ${count(GAMES[g.game].score(g, leaders(g)[0]), 'point')}`;
+const resultText = g => GAMES[g.game].noPoints ? winText(g) : `${winText(g)} with ${count(GAMES[g.game].score(g, leaders(g)[0]), 'point')}`;
 const winText = g => { const w = leaders(g).map(p => nameOf(g.players[p])); return w.length > 1 ? `${list(w)} tied` : `${w[0]} won`; };
 const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const goTo = (name, game = null) => { tab = name; openGame = game; render(); scrollTo(0, 0); };
@@ -326,6 +357,16 @@ function jokerPage(g) {
     })),
     h('p', { class: 'soft' }, `First to ${goal} wins.`),
     h('div', { class: 'row' }, endButton(g, !best && 'Nobody has a point yet. You can delete the game instead.'), btn('Delete this game', () => deleteGame(g), 'bad'))];
+}
+function cribbagePage(g) {
+  const done = isDone(g);
+  return [h('div', { class: 'row top' }, h('h1', { class: 'grow' }, 'Cribbage'), rulesButton(g), btn('Back', () => goTo(done ? 'History' : 'Scores'))),
+    done ? winPanel(g, 'Saved in History. Wrong person? Tap someone else, or tap the winner again to clear it.') : h('div', { class: 'panel' }, h('h2', {}, 'Who won?'), 'Keep score on the cribbage board, then tap the winner here.'),
+    h('div', { class: 'winners' }, g.players.map((id, p) => btn(`${nameOf(id)}${p === g.winner ? ' ★' : ''}`, () => {
+      change(s => { const x = gameIn(s, g.id); x.winner = x.winner === p ? null : p; });
+      document.querySelectorAll('.winners button')[p].focus(); // the page was redrawn
+    }, null, { 'aria-pressed': String(p === g.winner) }))),
+    btn('Delete this game', () => deleteGame(g), 'bad')];
 }
 // Tap the five dice and the app adds them up.
 function diceAdder(same, done) {

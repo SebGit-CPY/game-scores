@@ -183,6 +183,15 @@ const shots = process.argv[2], read = f => fs.readFileSync(path.join(__dirname, 
   const odd = JSON.parse(whole); odd.state.games.at(-1).boxes[0][8] = 26; await give(JSON.stringify(odd)); await p.getByText('Nothing was changed').waitFor();
   await give(whole); await box().getByText('3 players and 4 games').waitFor(); await tap('Cancel', box()); await closed();
 
+  // Cribbage: only who won, and a wrong tap can be changed or cleared
+  await page('Scores'); await tap('New Cribbage game'); await tap('Start', box()); await closed();
+  await p.getByText('Who won?').waitFor(); await shot('cribbage'); await tap('Ann'); await p.getByRole('heading', { name: 'Ann won', exact: true }).waitFor();
+  await tap('Ann ★'); await p.getByText('Who won?').waitFor(); await tap('Ann'); await tap('Bo'); await p.getByRole('heading', { name: 'Bo won', exact: true }).waitFor();
+  await page('Scores'); assert.deepEqual(await board(3), ['Bo 1 1', 'Ann 0 1']);
+  await page('Backup'); const [crib] = await Promise.all([p.waitForEvent('download'), tap('Save a backup')]), cribText = fs.readFileSync(await crib.path(), 'utf8');
+  const nobody = JSON.parse(cribText); nobody.state.games.at(-1).winner = 2; await give(JSON.stringify(nobody)); await p.getByText('Nothing was changed').waitFor();
+  await give(cribText); await box().getByText('3 players and 5 games').waitFor(); await tap('Cancel', box()); await closed();
+
   // Seven players fit on an upright iPad, and the score window needs no scrolling
   await page('Scores'); await tap('New Five Crowns game'); await box().getByLabel('Cy').check();
   for (const n of ['Dee', 'Eli', 'Fay', 'Gus']) await add(n);
@@ -209,7 +218,7 @@ const shots = process.argv[2], read = f => fs.readFileSync(path.join(__dirname, 
   await page('Backup'); await Promise.all([p.waitForEvent('load'), tap('Check for updates')]); assert.equal(await p.locator('#update').count(), 0);
 
   if (shots) { // made-up game for pictures
-    await p.evaluate(() => { change(s => { s.games = s.games.slice(0, 4); const g = structuredClone(s.games[0]); g.id = 'pic'; g.scores = g.scores.map((_, r) => r < 5 ? [[12, 0, 31], [0, 18, 24], [27, 40, 0], [0, 9, 33], [16, 0, 21]][r].map(typed => ({ typed })) : [null, null, null]); s.games.push(g); }); goTo('Scores'); });
+    await p.evaluate(() => { change(s => { s.games = s.games.slice(0, 5); const g = structuredClone(s.games[0]); g.id = 'pic'; g.scores = g.scores.map((_, r) => r < 5 ? [[12, 0, 31], [0, 18, 24], [27, 40, 0], [0, 9, 33], [16, 0, 21]][r].map(typed => ({ typed })) : [null, null, null]); s.games.push(g); }); goTo('Scores'); });
     await shot('board'); await page('Backup'); await shot('backup'); await page('Scores'); await tap('Continue'); await shot('game');
     await p.evaluate(() => { const g = S.games.find(g => g.game === 'joker-rummy'); change(s => { Object.assign(s.games.find(x => x.id === g.id), { points: [4, 2, 3] }); }); goTo('Scores', g.id); }); await shot('joker');
   }
