@@ -1,0 +1,231 @@
+const VERSION = 1; // same number as in sw.js
+const KEY = 'game-scores';
+
+// ---------- Five Crowns rules ----------
+// Rounds and cards both count from 0, so card number `round` is that round's wild card.
+const CARDS = ['3', '4', '5', '6', '7', '8', '9', '10', 'Jack', 'Queen', 'King', 'Joker'];
+const ROUNDS = 11, JOKER = 11, MAX_PLAYERS = 7;
+const dealt = round => round + 3;
+const worth = (card, round) => card === JOKER ? 50 : card === round ? 20 : card + 3;
+const copies = card => card === JOKER ? 6 : 10; // in the two decks
+const handPoints = (cards, round) => cards.reduce((t, n, card) => t + n * worth(card, round), 0);
+const points = (entry, round) => entry.typed ?? handPoints(entry.cards, round);
+const wilds = round => CARDS[round] + 's are wild';
+
+const total = (g, p) => g.scores.reduce((t, row, r) => t + (row[p] ? points(row[p], r) : 0), 0);
+const currentRound = g => g.scores.findIndex(row => row.includes(null)); // -1 when the game is finished
+const isDone = g => currentRound(g) < 0;
+// Player numbers with the lowest total, so a tie gives more than one.
+function leaders(g) {
+  const totals = g.players.map((_, p) => total(g, p)), low = Math.min(...totals);
+  return totals.flatMap((t, p) => t === low ? [p] : []);
+}
+
+// ---------- storage ----------
+let S, tab = 'Scores', openGame = null;
+const load = () => JSON.parse(localStorage.getItem(KEY)) || { players: [], games: [], backupAt: 0 };
+// Reads again first, so a second open window cannot overwrite this one.
+function change(edit) {
+  const s = load();
+  edit(s);
+  localStorage.setItem(KEY, JSON.stringify(s));
+  S = s; render();
+}
+const nameOf = id => S.players.find(p => p.id === id).name;
+const gameIn = (s, id) => { const g = s.games.find(g => g.id === id); if (!g) throw new Error('That game was deleted.'); return g; };
+function addPlayer(name, id) {
+  name = name.trim();
+  if (!name) throw new Error('Type a name first.');
+  if (S.players.some(p => p.id !== id && p.name.toLowerCase() === name.toLowerCase())) throw new Error(`There is already a player called ${name}.`);
+  const player = { id: id || crypto.randomUUID(), name };
+  change(s => { const old = s.players.find(p => p.id === id); if (old) old.name = name; else s.players.push(player); });
+  return player;
+}
+
+// ---------- page building ----------
+function h(tag, props, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (k.startsWith('on')) el[k] = v; else if (v != null && v !== false) el.setAttribute(k, v === true ? '' : v);
+  }
+  el.append(...kids.flat().filter(k => k != null && k !== false));
+  return el;
+}
+const problem = e => e.name === 'QuotaExceededError' ? 'The iPad is out of space, so that was not saved.' : e.message || 'Something went wrong. That was not saved.';
+const btn = (text, onclick, cls, more) => h('button', { type: 'button', class: cls, ...more, onclick: async () => { try { await onclick(); } catch (e) { toast(problem(e)); } } }, text);
+let toastTimer;
+function toast(text) {
+  document.querySelector('#toast').textContent = text;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { document.querySelector('#toast').textContent = ''; }, 6000);
+}
+// Each action closes the window unless it throws, and then the reason is shown inside.
+function popup(title, body, actions, cancel = 'Cancel') {
+  const err = h('p', { class: 'err', role: 'alert' });
+  const act = ([text, run, cls]) => h('button', { type: 'button', class: cls, onclick: () => { try { run(); box.close(); } catch (e) { err.textContent = problem(e); } } }, text);
+  const box = h('dialog', { 'aria-label': title, onclose: () => box.remove() }, h('h2', { tabindex: -1, autofocus: true }, title), body, err, h('div', { class: 'row acts' }, actions.map(act), h('button', { type: 'button', onclick: () => box.close() }, cancel)));
+  document.body.append(box); box.showModal();
+}
+const nameBox = (value = '') => h('input', { 'aria-label': 'Name', placeholder: 'Name', maxlength: 20, autocomplete: 'off', value });
+const showDate = at => new Date(at).toLocaleDateString(undefined, { weekday: 'short', month: 'long', day: 'numeric', year: 'numeric' });
+const list = names => names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+const winText = g => { const w = leaders(g).map(p => nameOf(g.players[p])); return w.length > 1 ? `${list(w)} tied` : `${w[0]} won`; };
+const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const goTo = (name, game = null) => { tab = name; openGame = game; render(); scrollTo(0, 0); };
+
+// ---------- playing ----------
+function newGame() {
+  const last = S.games.at(-1)?.players || [], people = h('div');
+  const tick = (p, on) => people.append(h('label', { class: 'pick' }, h('input', { type: 'checkbox', class: 'tick', value: p.id, checked: on }), p.name));
+  S.players.forEach(p => tick(p, last.includes(p.id)));
+  const name = nameBox(), err = h('p', { class: 'err', role: 'alert' });
+  const add = () => { try { tick(addPlayer(name.value), true); name.value = err.textContent = ''; } catch (e) { err.textContent = problem(e); } };
+  name.onkeydown = e => { if (e.key === 'Enter') add(); };
+  popup('Who is playing Five Crowns?', h('div', {}, people, h('div', { class: 'row' }, h('div', { class: 'grow' }, name), h('button', { type: 'button', onclick: add }, 'Add player')), err), [['Start', () => {
+    if (name.value.trim()) throw new Error(`Tap Add player to add ${name.value.trim()}, or clear the name.`);
+    const players = [...people.querySelectorAll(':checked')].map(x => x.value);
+    if (players.length < 2 || players.length > MAX_PLAYERS) throw new Error(`Tick 2 to ${MAX_PLAYERS} players.`);
+    const id = crypto.randomUUID();
+    change(s => s.games.push({ id, game: 'five-crowns', startedAt: Date.now(), players, scores: Array.from({ length: ROUNDS }, () => players.map(() => null)) }));
+    goTo('Scores', id);
+  }, 'go']]);
+}
+
+function scoreHand(id, round, p) {
+  const g = gameIn(S, id), old = g.scores[round][p], cards = old?.cards ? [...old.cards] : CARDS.map(() => 0), most = dealt(round) * 50;
+  const held = () => cards.reduce((a, b) => a + b, 0);
+  const typed = h('input', { inputmode: 'numeric', autocomplete: 'off', 'aria-label': 'Or type the total', placeholder: 'Or type the total', value: old?.typed ?? '', oninput: () => { cards.fill(0); show(); } });
+  const sum = h('p', { class: 'sum', role: 'status' });
+  const tap = (card, by) => { cards[card] += by; typed.value = ''; show(); };
+  const tiles = CARDS.map((name, card) => {
+    const label = h('span'), add = h('button', { type: 'button', class: 'add', onclick: () => tap(card, 1) }, label, h('small', {}, card === round ? 'WILD · 20' : `${worth(card, round)} points`));
+    const less = h('button', { type: 'button', class: 'less', 'aria-label': `One less ${name}`, onclick: () => tap(card, -1) }, '−');
+    return { card, name, label, add, less, box: h('div', { class: 'card' }, add, less) };
+  });
+  function show() {
+    for (const { card, name, label, add, less, box } of tiles) {
+      const n = cards[card];
+      label.textContent = n ? `${name} ×${n}` : name;
+      add.disabled = held() >= dealt(round) || n >= copies(card);
+      less.disabled = !n;
+      box.className = `card${n ? ' has' : ''}${card === round ? ' wild' : ''}`;
+    }
+    const parts = cards.flatMap((n, card) => Array(n).fill(worth(card, round)));
+    sum.textContent = typed.value.trim() ? `Total: ${typed.value.trim()}` : parts.length ? `${parts.length > 1 ? parts.join(' + ') + ' = ' : 'Total: '}${handPoints(cards, round)}` : 'Tap each card left in the hand.';
+  }
+  const save = entry => {
+    change(s => { gameIn(s, id).scores[round][p] = entry; });
+    const next = gameIn(S, id).scores[round].indexOf(null);
+    if (!old && next >= 0) scoreHand(id, round, next); // keep going round the table
+  };
+  show();
+  popup(`${nameOf(g.players[p])}: round ${round + 1}`, h('div', {}, h('p', {}, `${wilds(round)}. ${dealt(round)} cards were dealt.`), h('div', { class: 'cards' }, tiles.map(t => t.box)), sum, typed), [
+    ['Save', () => {
+      const t = typed.value.trim();
+      if (t && !(/^\d+$/.test(t) && Number(t) <= most)) throw new Error(`The total has to be a number from 0 to ${most}.`);
+      if (!t && !held()) throw new Error('Tap the cards left in the hand, or tap Went out.');
+      save(t ? { typed: Number(t) } : { cards });
+    }, 'go'],
+    ['Went out: 0', () => save({ typed: 0 })]]);
+}
+
+function gamePage(g) {
+  const now = currentRound(g), done = now < 0, lead = leaders(g);
+  // Totals are only fair to compare when everyone has played the same number of rounds.
+  const even = done || (now > 0 && g.scores[now].every(x => x === null));
+  const names = g.players.map(nameOf);
+  return [h('div', { class: 'row top' }, h('h1', {}, 'Five Crowns'), btn('Back', () => goTo(done ? 'History' : 'Scores'))),
+    done ? h('div', { class: 'panel win' }, h('h2', {}, `${winText(g)} with ${total(g, lead[0])} points`), 'Saved in History. Tap any score to fix it.')
+      : h('div', { class: 'panel row' }, h('div', { class: 'grow' }, h('h2', {}, `Round ${now + 1} of ${ROUNDS}`), `Deal ${dealt(now)} cards. ${wilds(now)}.`), btn(`Score round ${now + 1}`, () => scoreHand(g.id, now, g.scores[now].indexOf(null)), 'go')),
+    h('div', { class: 'panel scroll' }, h('table', { class: 'sheet' },
+      h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Wild'), names.map(n => h('th', { scope: 'col' }, n)))),
+      h('tbody', {}, g.scores.map((row, r) => h('tr', { class: r === now && 'now' }, h('th', { scope: 'row' }, CARDS[r] + 's'), row.map((x, p) => h('td', {},
+        btn(x ? String(points(x, r)) : '–', () => scoreHand(g.id, r, p), null, { disabled: !x && r !== now, 'aria-label': `${names[p]}, round ${r + 1}: ${x ? points(x, r) : 'no score'}` })))))),
+      h('tfoot', {}, h('tr', {}, h('th', { scope: 'row' }, 'Total'), names.map((_, p) => { const first = even && lead.includes(p); return h('td', { class: first && 'lead' }, `${total(g, p)}${first ? ' ★' : ''}`); }))))),
+    h('p', { class: 'soft' }, 'Lowest total wins. Tap a score to fix it.'),
+    btn('Delete this game', () => popup('Delete this game?', h('p', {}, 'Its scores will be gone for good, and it will not count on the main board.'), [['Delete', () => { change(s => { s.games = s.games.filter(x => x.id !== g.id); }); goTo(done ? 'History' : 'Scores'); }, 'bad']], 'Keep it'), 'bad')];
+}
+
+// ---------- backup ----------
+async function saveBackup() {
+  const file = new File([JSON.stringify({ app: KEY, version: 1, state: S })], `Game Scores backup ${new Date().toISOString().slice(0, 10)}.txt`, { type: 'text/plain' });
+  if (navigator.canShare?.({ files: [file] })) { // the iPad's share window, with Save to Files and Mail
+    try { await navigator.share({ files: [file] }); } catch (e) { if (e.name === 'AbortError') return; throw e; }
+  } else {
+    const url = URL.createObjectURL(file);
+    h('a', { href: url, download: file.name }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }
+  change(s => { s.backupAt = Date.now(); });
+  toast('Backup saved');
+}
+function checkBackup(b) {
+  const text = t => typeof t === 'string' && t !== '', whole = n => Number.isInteger(n) && n >= 0, s = b?.state;
+  const entry = x => x === null || (x && (whole(x.typed) || (x.typed == null && Array.isArray(x.cards) && x.cards.length === CARDS.length && x.cards.every(whole))));
+  const ok = b?.app === KEY && b.version === 1 && Array.isArray(s?.players) && Array.isArray(s.games) && Number.isFinite(s.backupAt)
+    && s.players.every(p => text(p?.id) && text(p.name))
+    && s.games.every(g => text(g?.id) && g.game === 'five-crowns' && Number.isFinite(g.startedAt)
+      && Array.isArray(g.players) && g.players.length > 1 && g.players.every(id => s.players.some(p => p.id === id))
+      && Array.isArray(g.scores) && g.scores.length === ROUNDS && g.scores.every(row => Array.isArray(row) && row.length === g.players.length && row.every(entry)));
+  if (!ok) throw new Error('That is not a Game Scores backup, or it is damaged. Nothing was changed.');
+  return s;
+}
+async function restore(file) {
+  let b; try { b = JSON.parse(await file.text()); } catch { /* checkBackup explains */ }
+  const s = checkBackup(b);
+  popup('Restore this backup?', h('p', {}, `It has ${count(s.players.length, 'player')} and ${count(s.games.length, 'game')}. Everything in the app now will be replaced, and this cannot be undone.`),
+    [['Replace everything', () => { change(now => Object.assign(now, s)); toast('Backup restored'); }, 'bad']]);
+}
+
+// ---------- pages ----------
+const gameList = games => h('ul', {}, [...games].reverse().map(g => h('li', {}, h('div', { class: 'grow' }, isDone(g) ? winText(g) : `Round ${currentRound(g) + 1} of ${ROUNDS}`, h('small', {}, `Five Crowns · ${list(g.players.map(nameOf))} · ${showDate(g.startedAt)}`)), btn(isDone(g) ? 'See scores' : 'Continue', () => goTo(isDone(g) ? 'History' : 'Scores', g.id), !isDone(g) && 'go'))));
+const PAGES = {
+  Scores() {
+    const done = S.games.filter(isDone), going = S.games.filter(g => !isDone(g));
+    const board = S.players.map(p => ({ name: p.name, wins: done.filter(g => leaders(g).some(i => g.players[i] === p.id)).length, played: done.filter(g => g.players.includes(p.id)).length })).filter(x => x.played).sort((a, b) => b.wins - a.wins || a.played - b.played);
+    return [h('div', { class: 'row top' }, h('h1', {}, 'Game Scores'), btn('New Five Crowns game', newGame, 'go')),
+      going.length > 0 && h('div', { class: 'panel' }, h('h2', {}, 'Still playing'), gameList(going)),
+      h('div', { class: 'panel' }, h('h2', {}, 'Total wins: Five Crowns'), board.length ? h('table', { class: 'board' }, h('thead', {}, h('tr', {}, ['Player', 'Wins', 'Games played'].map(t => h('th', { scope: 'col' }, t)))),
+        h('tbody', {}, board.map(x => h('tr', { class: x.wins > 0 && x.wins === board[0].wins && 'win' }, h('th', { scope: 'row' }, x.name), h('td', {}, String(x.wins)), h('td', {}, String(x.played))))))
+        : h('p', { class: 'soft' }, 'Wins show up here after your first finished game.'))];
+  },
+  Players() {
+    const edit = p => { const name = nameBox(p?.name); popup(p ? 'Change name' : 'Add a player', name, [['Save', () => addPlayer(name.value, p?.id), 'go']]); };
+    const remove = p => {
+      if (S.games.some(g => g.players.includes(p.id))) throw new Error(`${p.name} has games saved, so the name can be changed but not removed.`);
+      change(s => { s.players = s.players.filter(x => x.id !== p.id); });
+    };
+    return [h('div', { class: 'row top' }, h('h1', {}, 'Players'), btn('Add a player', () => edit(), 'go')),
+      h('div', { class: 'panel' }, S.players.length ? h('ul', {}, S.players.map(p => h('li', {}, h('div', { class: 'grow' }, p.name), btn('Change', () => edit(p), null, { 'aria-label': `Change ${p.name}` }), btn('Remove', () => remove(p), 'bad', { 'aria-label': `Remove ${p.name}` })))) : h('p', { class: 'soft' }, 'No players yet.'))];
+  },
+  History() {
+    const done = S.games.filter(isDone);
+    return [h('div', { class: 'row top' }, h('h1', {}, 'History')), h('div', { class: 'panel' }, done.length ? gameList(done) : h('p', { class: 'soft' }, 'No finished games yet.'))];
+  },
+  Backup() {
+    const file = h('input', { type: 'file', accept: '.txt,text/plain', hidden: true, 'aria-label': 'Backup file', onchange: async () => { const f = file.files[0]; file.value = ''; if (f) try { await restore(f); } catch (e) { toast(problem(e)); } } });
+    return [h('div', { class: 'row top' }, h('h1', {}, 'Backup')),
+      h('div', { class: 'panel' }, h('h2', {}, 'Save a backup'), h('p', {}, 'Names and scores are kept only on this iPad. Save a copy somewhere else now and then, such as in your email.'), h('p', { class: 'soft' }, S.backupAt ? `Last backup: ${showDate(S.backupAt)}` : 'No backup yet.'), btn('Save a backup', saveBackup, 'go')),
+      h('div', { class: 'panel' }, h('h2', {}, 'Restore a backup'), h('p', {}, 'Replaces everything in the app with what is in the backup file.'), btn('Choose a backup file', () => file.click()), file),
+      h('p', { class: 'soft' }, `Version ${VERSION}`)];
+  },
+};
+function render() {
+  const g = S.games.find(g => g.id === openGame);
+  document.querySelector('main').replaceChildren(...(g ? gamePage(g) : PAGES[tab]()).filter(Boolean));
+  document.querySelector('nav').replaceChildren(...Object.keys(PAGES).map(p => h('button', { type: 'button', 'aria-current': p === tab && 'page', onclick: () => goTo(p) }, p)));
+}
+
+// ---------- start ----------
+try {
+  S = load(); render();
+  navigator.storage?.persist?.().catch(() => {});
+  addEventListener('storage', () => { S = load(); render(); });
+  let worker;
+  navigator.serviceWorker?.register('sw.js').then(r => { worker = r; }).catch(() => {});
+  navigator.serviceWorker?.addEventListener('controllerchange', () => {
+    if (!document.querySelector('#update')) document.querySelector('main').before(h('div', { id: 'update', role: 'status' }, h('span', { class: 'grow' }, 'A new version is ready.'), btn('Update now', () => location.reload())));
+  });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) worker?.update().catch(() => {}); });
+} catch (e) {
+  document.querySelector('main').replaceChildren(h('div', { class: 'panel' }, h('h1', {}, 'The app could not open its saved scores'), h('p', {}, 'Close it and open it again. It does not work in a private window.'), h('p', { class: 'soft' }, String(e.message || e))));
+}

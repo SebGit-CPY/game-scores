@@ -1,0 +1,116 @@
+// Drives the real app in a browser. Needs Playwright. Run: node test.js [folder for screenshots]
+const { chromium } = require('playwright');
+const assert = require('assert'), fs = require('fs'), path = require('path');
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
+const shots = process.argv[2], read = f => fs.readFileSync(path.join(__dirname, f), 'utf8');
+
+(async () => {
+  assert.equal(read('sw.js').match(/'game-scores-(\d+)'/)[1], read('app.js').match(/VERSION = (\d+)/)[1], 'version numbers differ');
+  let newer = false;
+  const server = require('http').createServer((q, a) => { // a subfolder, the way GitHub Pages does it
+    const f = path.join(__dirname, path.normalize(new URL(q.url, 'http://x').pathname.replace(/\/$/, '/index.html')).replace('/app/', '/'));
+    if (!q.url.startsWith('/app/') || !fs.existsSync(f)) return a.writeHead(404).end();
+    const body = fs.readFileSync(f);
+    a.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'text/plain' }).end(newer && f.endsWith('sw.js') ? String(body).replace(/game-scores-\d+'/, "game-scores-999'") : body);
+  });
+  await new Promise(ok => server.listen(0, '127.0.0.1', ok));
+  const url = `http://127.0.0.1:${server.address().port}/app/`;
+  const browser = await chromium.launch(), ctx = await browser.newContext({ viewport: { width: 810, height: 1080 }, hasTouch: true, deviceScaleFactor: shots ? 2 : 1 });
+  const errors = [], p = await ctx.newPage();
+  p.on('pageerror', e => errors.push(e.message)); p.on('console', m => m.type() === 'error' && errors.push(m.text()));
+  await p.goto(url);
+  const box = () => p.locator('dialog').last();
+  const tap = (name, scope = p) => scope.getByRole('button', { name, exact: true }).click();
+  const card = async (...names) => { for (const n of names) await box().locator('.add').filter({ hasText: new RegExp(`^${n}( ×\\d+)?(WILD|\\d+ points)`) }).click(); };
+  const title = t => box().getByRole('heading', { name: t, exact: true }).waitFor();
+  const closed = () => p.locator('dialog').waitFor({ state: 'detached' });
+  const totals = () => p.locator('tfoot td').allInnerTexts();
+  const shot = async n => shots && p.screenshot({ path: path.join(shots, n + '.png') });
+  const page = n => tap(n, p.locator('nav'));
+
+  // The rules: wild is 20 only in its own round, jokers are always 50
+  assert.deepEqual(await p.evaluate(() => [worth(5, 5), worth(5, 4), worth(11, 0), worth(8, 0), worth(10, 0), worth(10, 10), dealt(0), dealt(10)]), [20, 8, 50, 11, 13, 20, 3, 13]);
+
+  // Starting a game
+  await tap('New Five Crowns game');
+  const add = async n => { await box().getByLabel('Name').fill(n); await tap('Add player', box()); };
+  await add('Ann'); await tap('Start', box()); await box().getByText('Tick 2 to 7 players').waitFor();
+  await add('ann'); await box().getByText('already a player').waitFor();
+  await tap('Start', box()); await box().getByText('Tap Add player to add ann').waitFor();
+  await add('<b>Bo</b>'); await add('Cy'); await tap('Start', box()); await closed();
+  assert.equal(await p.locator('main b').count(), 0, 'a name was read as HTML');
+
+  // Round 1, all three in a row: no more cards than were dealt, and nothing saved by accident
+  await tap('Score round 1'); await title('Ann: round 1');
+  await tap('Save', box()); await box().getByText('or tap Went out').waitFor();
+  await card('3', 'Joker', 'Joker'); await box().getByText('20 + 50 + 50 = 120').waitFor();
+  assert.equal(await box().locator('.add:enabled').count(), 0, 'a fourth card was allowed');
+  await tap('One less Joker', box()); await box().getByText('20 + 50 = 70').waitFor();
+  await tap('Save', box()); await title('<b>Bo</b>: round 1');
+  await box().getByLabel('Or type the total').fill('151'); await tap('Save', box()); await box().getByText('from 0 to 150').waitFor();
+  await box().getByLabel('Or type the total').fill('25'); await tap('Save', box()); await title('Cy: round 1');
+
+  // Closing part way keeps what was entered, and no leader is shown while the round is uneven
+  await p.reload(); await tap('Continue'); assert.deepEqual(await totals(), ['70', '25', '0']);
+  await tap('Score round 1'); await title('Cy: round 1'); await tap('Went out: 0', box()); await closed();
+  assert.deepEqual(await totals(), ['70', '25', '0 ★']);
+
+  // Fixing an old score opens the same cards and does not move on to another player
+  await tap('Ann, round 1: 70'); await box().getByText('20 + 50 = 70').waitFor(); await tap('One less Joker', box()); await tap('Save', box()); await closed();
+  assert.deepEqual(await totals(), ['20', '25', '0 ★']);
+  assert(await p.getByRole('button', { name: 'Ann, round 3: no score' }).isDisabled());
+
+  // Rounds 2 to 11. In round 6 an 8 is worth 20.
+  for (let r = 2; r <= 11; r++) {
+    await tap(`Score round ${r}`);
+    await title(`Ann: round ${r}`);
+    if (r === 6) { await card('5', 'Jack', 'Jack', '8', 'Joker'); await box().getByText('5 + 20 + 11 + 11 + 50 = 97').waitFor(); await shot('hand'); for (const c of ['5', 'Jack', 'Jack', '8', 'Joker']) await tap(`One less ${c}`, box()); }
+    await tap('Went out: 0', box()); await title(`<b>Bo</b>: round ${r}`);
+    await card('4'); await tap('Save', box()); await title(`Cy: round ${r}`);
+    await card(r === 2 ? '4' : '10'); await tap('Save', box()); await closed();
+  }
+  assert.deepEqual(await totals(), ['20 ★', '81', '120']); // Bo 25+20+9×4, Cy 20+10×8+20 in round 8
+  await p.getByText('Ann won with 20 points').waitFor();
+  const board = async () => (await p.locator('.board tbody tr').allInnerTexts()).map(t => t.replace(/\s+/g, ' '));
+  await page('Scores'); assert.deepEqual(await board(), ['Ann 1 1', '<b>Bo</b> 0 1', 'Cy 0 1']);
+
+  // A tie gives both a win, and last time's players are already ticked
+  await page('Players'); await tap('Change <b>Bo</b>'); await box().getByLabel('Name').fill('Bo'); await tap('Save', box()); await closed();
+  await tap('Remove Bo'); await p.getByText('has games saved').waitFor();
+  await page('Scores'); await tap('New Five Crowns game'); await box().getByLabel('Cy').uncheck(); await tap('Start', box()); await closed();
+  for (let r = 1; r <= 11; r++) { await tap(`Score round ${r}`); await title(`Ann: round ${r}`); await tap('Went out: 0', box()); await title(`Bo: round ${r}`); await tap('Went out: 0', box()); await closed(); }
+  await p.getByText('Ann and Bo tied with 0 points').waitFor();
+  await page('Scores'); assert.deepEqual(await board(), ['Ann 2 2', 'Bo 1 2', 'Cy 0 1']);
+
+  // Backup, damaged files, restore
+  await page('Backup');
+  const [down] = await Promise.all([p.waitForEvent('download'), tap('Save a backup')]);
+  const saved = fs.readFileSync(await down.path(), 'utf8'), give = t => p.getByLabel('Backup file').setInputFiles({ name: 'x.txt', mimeType: 'text/plain', buffer: Buffer.from(t) });
+  const broken = JSON.parse(saved); broken.state.games[0].players[0] = 'nobody';
+  for (const bad of ['nope', 'null', '{}', JSON.stringify(broken)]) { await give(bad); await p.getByText('Nothing was changed').waitFor(); await p.evaluate(() => toast('')); }
+  await page('History'); await tap('See scores', p.locator('li').first()); await tap('Delete this game'); await tap('Delete', box()); await closed();
+  await page('Scores'); assert.deepEqual(await board(), ['Ann 1 1', 'Bo 0 1', 'Cy 0 1']);
+  await page('Backup'); await give(saved); await tap('Replace everything', box()); await closed();
+  await page('Scores'); assert.equal((await board()).length, 3); assert.equal((await board())[0], 'Ann 2 2');
+
+  // Seven players fit on an upright iPad, and the score window needs no scrolling
+  await page('Scores'); await tap('New Five Crowns game'); await box().getByLabel('Cy').check();
+  for (const n of ['Dee', 'Eli', 'Fay', 'Gus']) await add(n);
+  await tap('Start', box()); await closed();
+  assert(await p.evaluate(() => { const s = document.querySelector('.scroll'); return s.scrollWidth <= s.clientWidth; }), 'seven players do not fit');
+  await tap('Score round 1');
+  for (const size of [{ width: 810, height: 1080 }, { width: 1080, height: 810 }]) { await p.setViewportSize(size); assert(await box().evaluate(d => d.scrollHeight <= d.clientHeight), `score window scrolls at ${size.width} wide`); }
+  await p.setViewportSize({ width: 810, height: 1080 }); await tap('Cancel', box()); await closed();
+
+  // Works with no internet, then notices a new version
+  await p.evaluate(() => navigator.serviceWorker.ready); await p.reload();
+  await ctx.setOffline(true); await p.reload(); await p.getByText('Total wins: Five Crowns').waitFor(); await ctx.setOffline(false);
+  newer = true; await p.evaluate(async () => (await navigator.serviceWorker.ready).update()); await p.getByText('A new version is ready').waitFor();
+
+  if (shots) { // made-up game for pictures
+    await p.evaluate(() => { change(s => { s.games = s.games.slice(0, 2); const g = structuredClone(s.games[0]); g.id = 'pic'; g.scores = g.scores.map((_, r) => r < 5 ? [[12, 0, 31], [0, 18, 24], [27, 40, 0], [0, 9, 33], [16, 0, 21]][r].map(typed => ({ typed })) : [null, null, null]); s.games.push(g); }); document.querySelector('#update').remove(); goTo('Scores'); });
+    await shot('board'); await tap('Continue'); await shot('game');
+  }
+  assert.deepEqual(errors, []);
+  await browser.close(); server.close(); console.log('All passed');
+})().catch(e => { console.error(e); process.exit(1); });

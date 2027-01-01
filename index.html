@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- Blocks requests to other sites and any script that is not app.js. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#3b3a86">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Game Scores</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<style>
+:root { color-scheme:light; --ink:#20213a; --soft:#585a74; --line:#cdcfdf; --bg:#eff0f6; --card:#fff; --main:#3b3a86; --gold:#ffe9a8; --bad:#a8321f; }
+* { box-sizing:border-box; touch-action:manipulation; } /* quick taps must not zoom the page */
+html:has(dialog[open]) { overflow:hidden; }
+body { margin:0; background:var(--bg); color:var(--ink); font:20px/1.4 system-ui, sans-serif; padding:env(safe-area-inset-top) 0 calc(100px + env(safe-area-inset-bottom)); }
+main { max-width:1000px; margin:auto; padding:20px; }
+h1 { font-size:30px; margin:0; } h2 { font-size:23px; margin:0 0 12px; } p { margin:0 0 14px; }
+button, input { font:inherit; color:inherit; }
+button { min-height:52px; padding:8px 20px; border:2px solid var(--main); border-radius:10px; background:var(--card); color:var(--main); font-weight:600; cursor:pointer; }
+button.go { background:var(--main); color:#fff; } button.bad { border-color:var(--bad); color:var(--bad); }
+button:disabled { opacity:.4; cursor:default; }
+:focus-visible { outline:4px solid #d08a00; outline-offset:2px; }
+input:not([type=checkbox]) { width:100%; min-height:52px; padding:10px 14px; border:2px solid #84869c; border-radius:10px; background:#fff; }
+label { display:block; font-weight:600; }
+.row { display:flex; gap:12px; align-items:center; flex-wrap:wrap; } .grow { flex:1; min-width:0; overflow-wrap:anywhere; }
+.top { justify-content:space-between; margin-bottom:18px; }
+.panel { background:var(--card); border-radius:14px; padding:18px 20px; margin-bottom:18px; }
+.win { background:var(--gold); } .soft { color:var(--soft); } .err { color:var(--bad); font-weight:600; } .err:empty { display:none; }
+ul { list-style:none; margin:0; padding:0; } li { display:flex; gap:12px; align-items:center; padding:10px 0; border-bottom:1px solid var(--line); } li:last-child { border:0; }
+small { display:block; font-size:17px; font-weight:400; color:var(--soft); }
+.scroll { overflow-x:auto; }
+table { width:100%; border-collapse:collapse; } th, td { padding:8px 6px; text-align:center; border-bottom:1px solid var(--line); overflow-wrap:anywhere; } th:first-child { text-align:left; white-space:nowrap; }
+.board td { font-size:26px; font-weight:700; } .board td + td { font-size:20px; font-weight:400; }
+.sheet td { padding:3px; } .sheet td button { width:100%; min-width:64px; min-height:46px; padding:2px; border-color:transparent; color:var(--ink); }
+.sheet td button:disabled { opacity:1; color:var(--soft); } .sheet tr.now { background:#e4e4f5; } .sheet tr.now td button { border-color:var(--line); }
+.sheet tfoot td, .sheet tfoot th { font-size:24px; font-weight:700; border-bottom:0; } .sheet .lead { background:var(--gold); }
+nav { position:fixed; inset:auto 0 0; display:flex; background:var(--card); border-top:2px solid var(--line); padding-bottom:env(safe-area-inset-bottom); }
+nav button { flex:1; border:0; border-radius:0; min-height:74px; padding:4px; color:var(--soft); border-top:5px solid transparent; } nav button[aria-current] { color:var(--main); border-top-color:var(--main); }
+dialog { width:min(720px, 96vw); max-height:94dvh; overscroll-behavior:contain; border:0; border-radius:16px; padding:22px; color:var(--ink); } dialog::backdrop { background:rgb(20 20 45 / .55); } dialog h2:focus { outline:0; }
+.acts { margin-top:18px; }
+.cards { display:grid; grid-template-columns:repeat(4, 1fr); gap:10px; margin-bottom:14px; }
+.card { display:flex; flex-direction:column; border:2px solid var(--line); border-radius:12px; overflow:hidden; } .card.has { border-color:var(--main); background:#e4e4f5; } .card.wild { background:var(--gold); }
+.card button { border:0; border-radius:0; background:none; padding:4px; } .card .add { min-height:78px; font-size:28px; line-height:1.15; color:var(--ink); } .card .less { min-height:46px; border-top:1px solid var(--line); font-size:24px; }
+.card small { color:var(--ink); font-size:16px; } .card .add:disabled { opacity:.55; }
+.sum { font-size:24px; font-weight:700; min-height:34px; }
+.tick { width:32px; height:32px; flex:none; accent-color:var(--main); } .pick { display:flex; gap:14px; align-items:center; min-height:52px; }
+#toast { position:fixed; left:50%; bottom:calc(96px + env(safe-area-inset-bottom)); transform:translateX(-50%); width:max-content; max-width:94vw; background:var(--ink); color:#fff; padding:14px 20px; border-radius:12px; } #toast:empty { display:none; }
+#update { position:sticky; top:0; z-index:1; display:flex; gap:16px; align-items:center; padding:10px 20px; background:var(--ink); color:#fff; }
+@media (max-width:500px) { .cards { grid-template-columns:repeat(3, 1fr); } }
+</style>
+</head>
+<body>
+<main></main>
+<nav aria-label="Pages"></nav>
+<div id="toast" role="status"></div>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,23 @@
+# Game Scores: design
+
+A score keeper for family card and board games, used by one person on an iPad. Five Crowns first; Joker Rummy, Yahtzee, cribbage and Mexican Train follow one at a time.
+
+**Goals:** no mental arithmetic, big buttons, works offline, nothing lost if the app closes.
+**Not doing:** syncing between devices, timers, dice, ending a Five Crowns game early.
+
+**Approaches:** an installable web app (chosen: free, same as the meal tracker). An App Store app needs a paid account. A spreadsheet is fiddly to tap. Adding it to the meal tracker mixes two unrelated things.
+
+**Five Crowns (printed rules):** 11 rounds. Round 1 deals 3 cards and 3s are wild, up to round 11 with 13 cards and Kings wild. Left in hand: joker 50, the round's wild card 20, others face value (J 11, Q 12, K 13). Lowest total wins.
+
+**Decisions**
+- Tap a card once for each copy held. Never more cards than were dealt, 10 of a rank or 6 jokers (two decks).
+- A typed total can be used instead. "Went out" scores 0.
+- Each score saves as soon as it is entered. A game is finished when every box is filled, and can still be corrected.
+- Everyone tied for lowest gets a win. Only finished games count on the main board.
+- A player who has games can be renamed but not removed.
+- Data lives in localStorage on the device, with backup and restore through a file.
+
+**Plan**
+1. Scoring rules, storage and screens (`app.js`, `index.html`), proven by `test.js` driving the real app.
+2. Offline and Home Screen install (`sw.js`, manifest, icons), also in `test.js`.
+3. Publish on GitHub Pages and try it on the iPad.
