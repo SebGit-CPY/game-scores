@@ -219,6 +219,24 @@ const shots = process.argv[2], read = f => fs.readFileSync(path.join(__dirname, 
   const wrongPeg = JSON.parse(pegText); wrongPeg.state.games.at(-1).moves[0] = [5, 2]; await give(JSON.stringify(wrongPeg)); await p.getByText('Nothing was changed').waitFor();
   await give(pegText); await box().getByText('3 players and 6 games').waitFor(); await tap('Cancel', box()); await closed();
 
+  // Mexican Train: 13 rounds for a double 12 set, dominoes by their two ends, double blank 50
+  await page('Scores'); await tap('New Mexican Train game'); const biggestBox = box().getByLabel('Biggest domino in your set'); assert.equal(await biggestBox.inputValue(), '12');
+  await tap('Start', box()); await closed(); await p.getByText('Start with the double 12.').waitFor(); assert.equal(await p.locator('tbody tr').count(), 13);
+  const domino = async (...ends) => { for (const e of ends) await tap(`Domino end: ${e}`, box()); };
+  await tap('Score round 1'); await title('Ann: round 1'); await tap('Save', box()); await box().getByText('or tap Went out').waitFor();
+  await domino(5); await tap('Save', box()); await box().getByText('Tap the other end of the last domino').waitFor(); await domino(3); await box().getByText('Tap the other end of the last domino').waitFor({ state: 'detached' });
+  await domino('blank', 'blank'); await box().getByText('2 dominoes: 58 points').waitFor();
+  await domino(3, 5); await box().getByText('already in the list').waitFor(); await domino(12, 12); await box().getByText('double 12 starts this round').waitFor();
+  await domino('blank', 7); await domino(11, 12); await box().getByText('4 dominoes: 88 points').waitFor(); await shot('train');
+  await tap('Take back 11 and 12', box()); await box().getByText('3 dominoes: 65 points').waitFor(); await tap('Save', box()); await title('Bo: round 1');
+  await tap('Went out: 0', box()); await closed(); assert.deepEqual(await totals(), ['65', '0 ★']);
+  await tap('Ann, round 1: 65'); await box().getByText('3 dominoes: 65 points').waitFor(); await tap('Cancel', box()); await closed();
+  for (let r = 2; r <= 13; r++) { await tap(`Score round ${r}`); await title(`Ann: round ${r}`); await tap('Went out: 0', box()); await title(`Bo: round ${r}`); await box().getByLabel('Or type the total').fill('6'); await tap('Save', box()); await closed(); if (r === 12) await p.getByText('Start with the double blank.').waitFor(); }
+  await p.getByText('Ann won with 65 points').waitFor(); await page('Scores'); assert.deepEqual(await board(4), ['Ann 1 1', 'Bo 0 1']);
+  await page('Backup'); await p.evaluate(() => toast('')); const [train] = await Promise.all([p.waitForEvent('download'), tap('Save a backup')]), trainText = fs.readFileSync(await train.path(), 'utf8');
+  const offTrack = JSON.parse(trainText); offTrack.state.games.at(-1).scores[0][0].tiles[0] = [3, 13]; await give(JSON.stringify(offTrack)); await p.getByText('Nothing was changed').waitFor();
+  await give(trainText); await box().getByText('3 players and 7 games').waitFor(); await tap('Cancel', box()); await closed();
+
   // Seven players fit on an upright iPad, and the score window needs no scrolling
   await page('Scores'); await tap('New Five Crowns game'); await box().getByLabel('Cy').check();
   for (const n of ['Dee', 'Eli', 'Fay', 'Gus']) await add(n);
@@ -226,6 +244,8 @@ const shots = process.argv[2], read = f => fs.readFileSync(path.join(__dirname, 
   assert(await p.evaluate(() => { const s = document.querySelector('.scroll'); return s.scrollWidth <= s.clientWidth; }), 'seven players do not fit');
   await p.evaluate(() => { const g = S.games.at(-1); window.crowns = g.id; change(s => { const ids = s.players.map(x => x.id); s.games.push({ id: 'wide', game: 'yahtzee', startedAt: 1, players: ids, ...GAMES.yahtzee.start(ids) }); }); goTo('Scores', 'wide'); });
   assert(await p.evaluate(() => { const s = document.querySelector('.scroll'); return s.scrollWidth <= s.clientWidth; }), 'seven Yahtzee players do not fit');
+  await p.evaluate(() => change(s => { const g = s.games.at(-1); s.games[s.games.length - 1] = { id: 'wide', game: 'mexican-train', startedAt: 1, players: g.players, ...GAMES['mexican-train'].start(g.players, 15) }; }));
+  assert(await p.evaluate(() => { const s = document.querySelector('.scroll'); return s.scrollWidth <= s.clientWidth; }), 'seven Mexican Train players do not fit');
   await p.evaluate(() => { change(s => { s.games.pop(); }); goTo('Scores', window.crowns); });
   await tap('Score round 1');
   for (const size of [{ width: 810, height: 1080 }, { width: 1080, height: 810 }]) { await p.setViewportSize(size); assert(await box().evaluate(d => d.scrollHeight <= d.clientHeight), `score window scrolls at ${size.width} wide`); }
@@ -245,7 +265,7 @@ const shots = process.argv[2], read = f => fs.readFileSync(path.join(__dirname, 
   await page('Backup'); await Promise.all([p.waitForEvent('load'), tap('Check for updates')]); assert.equal(await p.locator('#update').count(), 0);
 
   if (shots) { // made-up game for pictures
-    await p.evaluate(() => { change(s => { s.games = s.games.slice(0, 6); const g = structuredClone(s.games[0]); g.id = 'pic'; g.scores = g.scores.map((_, r) => r < 5 ? [[12, 0, 31], [0, 18, 24], [27, 40, 0], [0, 9, 33], [16, 0, 21]][r].map(typed => ({ typed })) : [null, null, null]); s.games.push(g); }); goTo('Scores'); });
+    await p.evaluate(() => { change(s => { s.games = s.games.slice(0, 7); const g = structuredClone(s.games[0]); g.id = 'pic'; g.scores = g.scores.map((_, r) => r < 5 ? [[12, 0, 31], [0, 18, 24], [27, 40, 0], [0, 9, 33], [16, 0, 21]][r].map(typed => ({ typed })) : [null, null, null]); s.games.push(g); }); goTo('Scores'); });
     await shot('board'); await page('Backup'); await shot('backup'); await page('Scores'); await tap('Continue'); await shot('game');
     await p.evaluate(() => { const g = S.games.find(g => g.game === 'joker-rummy'); change(s => { Object.assign(s.games.find(x => x.id === g.id), { points: [4, 2, 3] }); }); goTo('Scores', g.id); }); await shot('joker');
   }

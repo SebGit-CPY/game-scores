@@ -1,4 +1,4 @@
-const VERSION = 13; // same number as in sw.js
+const VERSION = 14; // same number as in sw.js
 const KEY = 'game-scores';
 
 // ---------- Five Crowns rules ----------
@@ -12,10 +12,17 @@ const handPoints = (cards, round) => cards.reduce((t, n, card) => t + n * worth(
 const points = (entry, round) => entry.typed ?? handPoints(entry.cards, round);
 const wilds = round => CARDS[round] + 's are wild';
 
-const total = (g, p) => g.scores.reduce((t, row, r) => t + (row[p] ? points(row[p], r) : 0), 0);
+const total = (g, p) => g.scores.reduce((t, row, r) => t + (row[p] ? GAMES[g.game].entry(row[p], r) : 0), 0);
 const currentRound = g => g.scores.findIndex(row => row.includes(null)); // -1 when the game is finished
 
 const MAX_GOAL = 15, goalOf = g => g.goal ?? 7; // games started in version 5 had no choice and went to 7
+
+// ---------- Mexican Train rules ----------
+// Round 0 starts with the biggest double, and the last round with the double blank.
+const SETS = [9, 12, 15], biggest = g => g.scores.length - 1, doubleName = n => n ? `Double ${n}` : 'Double blank';
+const tilePoints = ([a, b]) => a + b || 50; // only the double blank adds up to 0
+const trainPoints = entry => entry.typed ?? entry.tiles.reduce((t, tile) => t + tilePoints(tile), 0);
+const isTrainEntry = big => x => x === null || (x && (whole(x.typed) || (x.typed == null && Array.isArray(x.tiles) && x.tiles.every(t => Array.isArray(t) && t.length === 2 && t.every(n => whole(n) && n <= big)))));
 
 // ---------- Yahtzee rules ----------
 // The 13 boxes in card order. choices: every score the box can hold. same: how many dice must match, for boxes that add up all five.
@@ -129,6 +136,31 @@ const RULES = {
       'Some families count a skunk as 2 wins and a double skunk as more. This app counts every game as 1 win.',
     ],
   },
+  'mexican-train': {
+    'Goal': ['Have the lowest total after the last round.'],
+    'Setting up': [
+      'Shuffle the dominoes face down. Everyone draws the same number. The number depends on your set and how many are playing, so check its rule sheet. With a double 12 set and up to 4 players, it is often 15 each.',
+      'The rest stay face down as the boneyard.',
+      'Put the starting double in the middle. Round 1 uses the biggest double in the set, and each round goes down by one, ending with the double blank. A double 12 set has 13 rounds.',
+    ],
+    'Your turn': [
+      'Play one domino. The end you play must match the number it touches.',
+      'You can play on your own train, on the Mexican Train, or on any player\'s train that has a marker on it. Every train starts from the double in the middle.',
+      'The Mexican Train belongs to everyone. Anyone can start it on their turn with a domino that matches the starting double.',
+      'If you cannot play, draw one from the boneyard. If it fits, play it right away. If not, put a marker on your train and your turn is over.',
+      'A marker means anyone can play on your train. Take it off when you play on your own train again.',
+    ],
+    'Doubles': [
+      'When you play a double, play another domino right away. It can go on the double or anywhere else you are allowed to play.',
+      'If you cannot, draw one. If that does not fit either, put a marker on your train.',
+      'A double with nothing played on it has to be covered before anyone can play anywhere else. Each player in turn must cover it, or draw and try, or put a marker on their own train.',
+    ],
+    'Ending a round and scoring': [
+      'The round ends when someone plays their last domino, or when nobody can play and the boneyard is empty.',
+      'Everyone adds up the dots on the dominoes they have left. Going out scores 0.',
+      'The double blank counts as 50.',
+    ],
+  },
   'joker-rummy': {
     'Goal': ['Be the first to complete 5 orange cards (the rule card calls them program cards). In this app you can pick a different number when you start a game.'],
     'Setting up': [
@@ -195,7 +227,8 @@ const RULES = {
 // start: what a new game holds. option: a question asked when it starts, and how to read the answer from last time. best: which score wins. valid: checks a game from a backup.
 const GAMES = {
   'five-crowns': {
-    name: 'Five Crowns', max: 7, best: Math.min, score: total, page: crownsPage,
+    name: 'Five Crowns', max: 7, best: Math.min, score: total, page: roundsPage,
+    entry: points, scoreRound: scoreHand, column: 'Wild', row: (g, r) => CARDS[r] + 's', hint: (g, r) => `Deal ${dealt(r)} cards. ${wilds(r)}.`,
     start: players => ({ scores: Array.from({ length: ROUNDS }, () => players.map(() => null)) }),
     done: g => currentRound(g) < 0, status: g => `Round ${currentRound(g) + 1} of ${ROUNDS}`,
     valid: g => Array.isArray(g.scores) && g.scores.length === ROUNDS && g.scores.every(row => Array.isArray(row) && row.length === g.players.length && row.every(isEntry)),
@@ -223,6 +256,14 @@ const GAMES = {
     done: g => g.moves ? pegs(g).front.includes(CRIB_GOAL) : g.winner !== null, status: g => g.moves ? `First to ${CRIB_GOAL}` : 'Waiting for a winner',
     valid: g => g.moves == null ? g.winner === null || (whole(g.winner) && g.winner < g.players.length)
       : g.winner === null && Array.isArray(g.moves) && g.moves.every(m => Array.isArray(m) && m.length === 2 && whole(m[0]) && m[0] < g.players.length && (PEG.includes(m[1]) || PEG_MORE.includes(m[1]))),
+  },
+  'mexican-train': {
+    name: 'Mexican Train', max: 8, best: Math.min, score: total, page: roundsPage,
+    entry: trainPoints, scoreRound: scoreTrain, column: 'Start', row: (g, r) => doubleName(biggest(g) - r), hint: (g, r) => `Start with the ${doubleName(biggest(g) - r).toLowerCase()}.`,
+    option: { label: 'Biggest domino in your set', choices: SETS.map(n => [n, `Double ${n} (${n + 1} rounds)`]), first: 12, of: biggest },
+    start: (players, big) => ({ scores: Array.from({ length: Number(big) + 1 }, () => players.map(() => null)) }),
+    done: g => currentRound(g) < 0, status: g => `Round ${currentRound(g) + 1} of ${g.scores.length}`,
+    valid: g => Array.isArray(g.scores) && SETS.includes(biggest(g)) && g.scores.every(row => Array.isArray(row) && row.length === g.players.length && row.every(isTrainEntry(biggest(g)))),
   },
 };
 const isDone = g => !!g.ended || GAMES[g.game].done(g);
@@ -274,6 +315,7 @@ function popup(title, body, actions, cancel = 'Cancel') {
   const err = h('p', { class: 'err', role: 'alert' });
   const act = ([text, run, cls]) => h('button', { type: 'button', class: cls, onclick: () => { try { run(); box.close(); } catch (e) { err.textContent = problem(e); } } }, text);
   const box = h('dialog', { 'aria-label': title, onclose: () => box.remove() }, h('h2', { tabindex: -1, autofocus: true }, title), body, err, h('div', { class: 'row acts' }, actions.map(act), h('button', { type: 'button', onclick: () => box.close() }, cancel)));
+  for (const type of ['click', 'input']) body.addEventListener(type, () => { err.textContent = ''; }); // the reason goes away once they act on it
   document.body.append(box); box.showModal();
 }
 const nameBox = (value = '') => h('input', { 'aria-label': 'Name', placeholder: 'Name', maxlength: 20, autocomplete: 'off', value });
@@ -305,10 +347,70 @@ function newGame(game) {
   }, 'go']]);
 }
 
+// Saves one player's round, then goes on to the next player who has no score yet.
+function saveRound(id, round, p, entry) {
+  change(s => { gameIn(s, id).scores[round][p] = entry; });
+  const g = gameIn(S, id), next = g.scores[round].indexOf(null);
+  if (entry && next >= 0) GAMES[g.game].scoreRound(id, round, next); // keep going round the table
+}
+// The buttons under a round's score window. read gives the entry, or throws to say what is missing.
+function roundActions(id, round, p, read) {
+  const g = gameIn(S, id), old = g.scores[round][p];
+  return [['Save', () => saveRound(id, round, p, read()), 'go'],
+    ['Went out: 0', () => saveRound(id, round, p, { typed: 0 })],
+    !old && p > 0 && [`Back to ${nameOf(g.players[p - 1])}`, () => GAMES[g.game].scoreRound(id, round, p - 1)],
+    old && ['Erase score', () => saveRound(id, round, p, null), 'bad']].filter(Boolean);
+}
+// A typed total, or null when the box is empty.
+function readTotal(typed, most) {
+  const t = typed.value.trim();
+  if (t && !(/^\d+$/.test(t) && Number(t) <= most)) throw new Error(`The total has to be a number from 0 to ${most}.`);
+  return t ? { typed: Number(t) } : null;
+}
+const totalBox = (old, oninput) => h('input', { inputmode: 'numeric', autocomplete: 'off', 'aria-label': 'Or type the total', placeholder: 'Or type the total', value: old?.typed ?? '', oninput });
+
+// Each domino is two taps, one for each end.
+function scoreTrain(id, round, p) {
+  const g = gameIn(S, id), old = g.scores[round][p], big = biggest(g), start = big - round, most = big * (big + 1) * (big + 2) / 2 + 50; // every domino in the set
+  const tiles = (old?.tiles || []).map(t => [...t]), end = n => n === 0 ? 'blank' : String(n);
+  let first = null;
+  const typed = totalBox(old, () => { tiles.length = 0; first = null; show(); });
+  const sum = h('p', { class: 'sum', role: 'status' }), mine = h('div', { class: 'tiles' }), err = h('p', { class: 'err', role: 'alert' });
+  const clear = h('button', { type: 'button', onclick: () => { tiles.length = 0; first = null; typed.value = err.textContent = ''; show(); } }, 'Clear');
+  const tap = n => {
+    typed.value = err.textContent = '';
+    if (first === null) first = n;
+    else {
+      const tile = [Math.min(first, n), Math.max(first, n)];
+      first = null;
+      if (tiles.some(t => t.join() === tile.join())) err.textContent = `${end(tile[0])} and ${end(tile[1])} is already in the list. There is only one of each domino.`;
+      else if (tile[0] === start && tile[1] === start) err.textContent = `The ${doubleName(start).toLowerCase()} starts this round, so nobody can have it left.`;
+      else tiles.push(tile);
+    }
+    show();
+  };
+  const ends = upTo(0, big).map(n => h('button', { type: 'button', 'aria-label': `Domino end: ${end(n)}`, onclick: () => tap(n) }, n ? String(n) : 'blank'));
+  function show() {
+    ends.forEach((b, n) => b.setAttribute('aria-pressed', String(n === first)));
+    mine.replaceChildren(...tiles.map((t, i) => h('button', { type: 'button', class: 'tile', 'aria-label': `Take back ${end(t[0])} and ${end(t[1])}`, onclick: () => { tiles.splice(i, 1); err.textContent = ''; show(); } }, h('span', {}, t[0] ? String(t[0]) : ' '), h('span', {}, t[1] ? String(t[1]) : ' '))),
+      ...(first === null ? [] : [h('span', { class: 'tile half' }, h('span', {}, first ? String(first) : ' '), h('span', {}, '?'))]));
+    clear.disabled = !tiles.length && first === null && !typed.value;
+    sum.textContent = typed.value.trim() ? `Total: ${typed.value.trim()}` : first !== null ? 'Now tap the other end.' : tiles.length ? `${count(tiles.length, 'domino').replace('dominos', 'dominoes')}: ${trainPoints({ tiles })} points` : 'Tap both ends of each domino left.';
+  }
+  show();
+  popup(`${nameOf(g.players[p])}: round ${round + 1}`, h('div', {}, h('div', { class: 'choices many ends' }, ends), h('p', { class: 'soft under' }, 'Dominoes left (tap one to take it back)'), mine, err, h('div', { class: 'row sumrow' }, h('div', { class: 'grow' }, sum), clear), typed),
+    roundActions(id, round, p, () => {
+      const total = readTotal(typed, most);
+      if (total) return total;
+      if (first !== null) throw new Error('Tap the other end of the last domino first.');
+      if (!tiles.length) throw new Error('Tap the dominoes left, or tap Went out.');
+      return { tiles };
+    }));
+}
 function scoreHand(id, round, p) {
   const g = gameIn(S, id), old = g.scores[round][p], cards = old?.cards ? [...old.cards] : CARDS.map(() => 0), most = dealt(round) * 50;
   const held = () => cards.reduce((a, b) => a + b, 0);
-  const typed = h('input', { inputmode: 'numeric', autocomplete: 'off', 'aria-label': 'Or type the total', placeholder: 'Or type the total', value: old?.typed ?? '', oninput: () => { cards.fill(0); show(); } });
+  const typed = totalBox(old, () => { cards.fill(0); show(); });
   const sum = h('p', { class: 'sum', role: 'status' });
   const tap = (card, by) => { cards[card] += by; typed.value = ''; show(); };
   const tiles = CARDS.map((name, card) => {
@@ -330,22 +432,13 @@ function scoreHand(id, round, p) {
     const parts = cards.flatMap((n, card) => Array(n).fill(worth(card, round)));
     sum.textContent = typed.value.trim() ? `Total: ${typed.value.trim()}` : parts.length ? `${parts.length > 1 ? parts.join(' + ') + ' = ' : 'Total: '}${handPoints(cards, round)}` : 'Tap each card left in the hand.';
   }
-  const save = entry => {
-    change(s => { gameIn(s, id).scores[round][p] = entry; });
-    const next = gameIn(S, id).scores[round].indexOf(null);
-    if (entry && next >= 0) scoreHand(id, round, next); // keep going round the table
-  };
   show();
-  popup(`${nameOf(g.players[p])}: round ${round + 1}`, h('div', {}, h('p', {}, `${wilds(round)}. ${dealt(round)} cards were dealt.`), h('div', { class: 'cards' }, tiles.map(t => t.box)), h('div', { class: 'row sumrow' }, h('div', { class: 'grow' }, sum), clear), typed), [
-    ['Save', () => {
-      const t = typed.value.trim();
-      if (t && !(/^\d+$/.test(t) && Number(t) <= most)) throw new Error(`The total has to be a number from 0 to ${most}.`);
-      if (!t && !held()) throw new Error('Tap the cards left in the hand, or tap Went out.');
-      save(t ? { typed: Number(t) } : { cards });
-    }, 'go'],
-    ['Went out: 0', () => save({ typed: 0 })],
-    !old && p > 0 && [`Back to ${nameOf(g.players[p - 1])}`, () => scoreHand(id, round, p - 1)],
-    old && ['Erase score', () => save(null), 'bad']].filter(Boolean));
+  popup(`${nameOf(g.players[p])}: round ${round + 1}`, h('div', {}, h('p', {}, `${wilds(round)}. ${dealt(round)} cards were dealt.`), h('div', { class: 'cards' }, tiles.map(t => t.box)), h('div', { class: 'row sumrow' }, h('div', { class: 'grow' }, sum), clear), typed),
+    roundActions(id, round, p, () => {
+      const total = readTotal(typed, most);
+      if (!total && !held()) throw new Error('Tap the cards left in the hand, or tap Went out.');
+      return total || { cards };
+    }));
 }
 
 const about = g => `${GAMES[g.game].name} · ${list(g.players.map(nameOf))} · ${showDate(g.startedAt)}`;
@@ -461,18 +554,19 @@ function yahtzeePage(g) {
     h('p', { class: 'soft' }, 'Highest total wins. Tap a score to fix it.'),
     h('div', { class: 'row' }, endButton(g, !even && 'Finish this turn first, so everyone has filled the same number of boxes.'), btn('Delete this game', () => deleteGame(g), 'bad'))];
 }
-function crownsPage(g) {
+function roundsPage(g) {
+  const { name, column, row: rowName, hint, scoreRound } = GAMES[g.game], rounds = g.scores.length;
   const done = isDone(g), now = done ? -1 : currentRound(g), lead = leaders(g);
   // Totals are only fair to compare when everyone has played the same number of rounds.
   const even = done || (now > 0 && g.scores[now].every(x => x === null));
   const names = g.players.map(nameOf);
-  return [h('div', { class: 'row top' }, h('h1', { class: 'grow' }, 'Five Crowns'), rulesButton(g), btn('Back', () => goTo(done ? 'History' : 'Scores'))),
+  return [h('div', { class: 'row top' }, h('h1', { class: 'grow' }, name), rulesButton(g), btn('Back', () => goTo(done ? 'History' : 'Scores'))),
     done ? winPanel(g, 'Saved in History. Tap any score to fix it.')
-      : h('div', { class: 'panel row' }, h('div', { class: 'grow' }, h('h2', {}, `Round ${now + 1} of ${ROUNDS}`), `Deal ${dealt(now)} cards. ${wilds(now)}.`), btn(`Score round ${now + 1}`, () => scoreHand(g.id, now, g.scores[now].indexOf(null)), 'go')),
+      : h('div', { class: 'panel row' }, h('div', { class: 'grow' }, h('h2', {}, `Round ${now + 1} of ${rounds}`), hint(g, now)), btn(`Score round ${now + 1}`, () => scoreRound(g.id, now, g.scores[now].indexOf(null)), 'go')),
     h('div', { class: 'panel scroll' }, h('table', { class: 'sheet' },
-      h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Wild'), names.map(n => h('th', { scope: 'col' }, n)))),
-      h('tbody', {}, g.scores.map((row, r) => h('tr', { class: r === now && 'now' }, h('th', { scope: 'row' }, CARDS[r] + 's'), row.map((x, p) => h('td', {},
-        btn(x ? String(points(x, r)) : '–', () => scoreHand(g.id, r, p), null, { disabled: !x && r !== now, 'aria-label': `${names[p]}, round ${r + 1}: ${x ? points(x, r) : 'no score'}` })))))),
+      h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, column), names.map(n => h('th', { scope: 'col' }, n)))),
+      h('tbody', {}, g.scores.map((row, r) => h('tr', { class: r === now && 'now' }, h('th', { scope: 'row' }, rowName(g, r)), row.map((x, p) => h('td', {},
+        btn(x ? String(GAMES[g.game].entry(x, r)) : '–', () => scoreRound(g.id, r, p), null, { disabled: !x && r !== now, 'aria-label': `${names[p]}, round ${r + 1}: ${x ? GAMES[g.game].entry(x, r) : 'no score'}` })))))),
       h('tfoot', {}, h('tr', {}, h('th', { scope: 'row' }, 'Total'), names.map((_, p) => { const first = even && lead.includes(p); return h('td', { class: first && 'lead' }, `${total(g, p)}${first ? ' ★' : ''}`); }))))),
     h('p', { class: 'soft' }, 'Lowest total wins. Tap a score to fix it.'),
     h('div', { class: 'row' }, endButton(g, !even && 'Finish scoring this round first, so everyone has played the same number.'), btn('Delete this game', () => deleteGame(g), 'bad'))];

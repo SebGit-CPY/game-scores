@@ -15,6 +15,8 @@ A score keeper for family card and board games, used by one person on an iPad. F
 
 **Cribbage:** chosen at the start. With a real board, the app only records who played and the one player who won. With the iPad as the board, each player has a track of 121 holes with a front and a back peg, one-tap scores, Undo, and skunk lines after 60 and 90. Skunks are shown with the result but every game counts as 1 win. The app does not count hands.
 
+**Mexican Train (usual printed rules):** the biggest domino (9, 12 or 15) is chosen at the start and sets the number of rounds. Dots left in hand count, and the double blank is 50. Dominoes are tapped in by their two ends, or the total is typed. Lowest total wins.
+
 **Decisions**
 - Tap a card once for each copy held. Never more cards than were dealt, 10 of a rank or 6 jokers (two decks).
 - A typed total can be used instead. "Went out" scores 0.
