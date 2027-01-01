@@ -11,6 +11,8 @@ A score keeper for family card and board games, used by one person on an iPad. F
 
 **Joker Rummy (as the family plays):** each player holds an orange card to complete, and keeps the same one on the next deal if they did not. A completed orange card is a point, and so is every sun card drawn. The first to reach a number chosen at the start wins (the printed rules say 5). If several are given that number, they all win.
 
+**Yahtzee (printed rules):** a full score card per player, one column each. Tap a box, then tap one of the scores that box can hold. The app adds the 35 bonus at 63 and 100 for each extra Yahtzee. It does not check the dice or enforce which box an extra Yahtzee goes in. Highest total wins.
+
 **Decisions**
 - Tap a card once for each copy held. Never more cards than were dealt, 10 of a rank or 6 jokers (two decks).
 - A typed total can be used instead. "Went out" scores 0.

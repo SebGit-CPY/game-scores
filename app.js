@@ -1,4 +1,4 @@
-const VERSION = 8; // same number as in sw.js
+const VERSION = 9; // same number as in sw.js
 const KEY = 'game-scores';
 
 // ---------- Five Crowns rules ----------
@@ -17,6 +17,29 @@ const currentRound = g => g.scores.findIndex(row => row.includes(null)); // -1 w
 
 const MAX_GOAL = 15, goalOf = g => g.goal ?? 7; // games started in version 5 had no choice and went to 7
 
+// ---------- Yahtzee rules ----------
+// The 13 boxes in card order. choices: every score the box can hold.
+const upTo = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+const DICE = upTo(5, 30); // five dice added up
+const BOXES = [
+  ...['Ones', 'Twos', 'Threes', 'Fours', 'Fives', 'Sixes'].map((name, i) => ({ name, hint: `Add up only the ${i + 1}s.`, choices: upTo(0, 5).map(n => n * (i + 1)), face: i + 1 })),
+  { name: '3 of a kind', hint: 'At least 3 dice the same. Add up all 5 dice.', choices: [0, ...DICE] },
+  { name: '4 of a kind', hint: 'At least 4 dice the same. Add up all 5 dice.', choices: [0, ...DICE] },
+  { name: 'Full house', hint: '3 of one number and 2 of another.', choices: [0, 25] },
+  { name: 'Small straight', hint: '4 numbers in a row.', choices: [0, 30] },
+  { name: 'Large straight', hint: '5 numbers in a row.', choices: [0, 40] },
+  { name: 'Yahtzee', hint: 'All 5 dice the same.', choices: [0, 50] },
+  { name: 'Chance', hint: 'Anything goes. Add up all 5 dice.', choices: DICE },
+];
+const UPPER = 6, YAHTZEE = 11, EXTRAS = upTo(0, 12);
+const sumOf = list => list.reduce((a, b) => a + b, 0); // an empty box is null, which adds nothing
+const upperSum = (g, p) => sumOf(g.boxes[p].slice(0, UPPER));
+const upperBonus = (g, p) => upperSum(g, p) >= 63 ? 35 : 0;
+const extraPoints = (g, p) => g.boxes[p][YAHTZEE] === 50 ? g.extra[p] * 100 : 0; // extras only count after a real Yahtzee
+const yahtzeeTotal = (g, p) => sumOf(g.boxes[p]) + upperBonus(g, p) + extraPoints(g, p);
+const filled = (g, p) => g.boxes[p].filter(x => x !== null).length;
+const turnsDone = g => Math.min(...g.players.map((_, p) => filled(g, p)));
+
 // ---------- every game ----------
 const whole = n => Number.isInteger(n) && n >= 0;
 const isEntry = x => x === null || (x && (whole(x.typed) || (x.typed == null && Array.isArray(x.cards) && x.cards.length === CARDS.length && x.cards.every(whole))));
@@ -33,6 +56,31 @@ const RULES = {
     'Scoring': [
       'Put down the books and runs you have. The cards left over count against you.',
       'Jokers are 50, that round\'s wild card is 20, Jack 11, Queen 12, King 13, and the other cards are their number.',
+    ],
+  },
+  'yahtzee': {
+    'Goal': ['Have the highest total after everyone has filled all 13 boxes.'],
+    'Your turn': [
+      'Roll all 5 dice. You can then roll any of them again, up to 2 more times.',
+      'After your last roll, fill in exactly one empty box. If nothing fits, you have to put a 0 somewhere.',
+      'Each box is used once per game.',
+    ],
+    'Upper section': [
+      'Ones to Sixes: add up only the dice with that number.',
+      'If your upper section adds up to 63 or more, you get a 35 point bonus. The app adds it for you.',
+    ],
+    'Lower section': [
+      '3 of a kind and 4 of a kind: add up all 5 dice.',
+      'Full house (3 of one number and 2 of another): 25.',
+      'Small straight (4 in a row): 30. Large straight (5 in a row): 40.',
+      'Yahtzee (all 5 the same): 50.',
+      'Chance: add up all 5 dice, whatever they are.',
+    ],
+    'Extra Yahtzees': [
+      'If your Yahtzee box has 50 and you roll another one, you get 100 extra points. Add it in the Extra Yahtzees row. If you put a 0 in the Yahtzee box, there is no extra 100.',
+      'You still fill in a box for that roll. Use the upper box for that number if it is empty.',
+      'If it is already used, fill any empty lower box. Full house, small straight and large straight then score their full points.',
+      'If the lower section is full too, put a 0 in an empty upper box.',
     ],
   },
   'joker-rummy': {
@@ -111,6 +159,13 @@ const GAMES = {
     start: (players, goal) => ({ points: players.map(() => 0), goal }),
     done: g => g.points.includes(goalOf(g)), status: g => `First to ${goalOf(g)}`,
     valid: g => Array.isArray(g.points) && g.points.length === g.players.length && whole(goalOf(g)) && goalOf(g) > 0 && goalOf(g) <= MAX_GOAL && g.points.every(n => whole(n) && n <= goalOf(g)),
+  },
+  'yahtzee': {
+    name: 'Yahtzee', max: 8, best: Math.max, score: yahtzeeTotal, page: yahtzeePage,
+    start: players => ({ boxes: players.map(() => BOXES.map(() => null)), extra: players.map(() => 0) }),
+    done: g => turnsDone(g) === BOXES.length, status: g => `Turn ${turnsDone(g) + 1} of ${BOXES.length}`,
+    valid: g => Array.isArray(g.boxes) && g.boxes.length === g.players.length && g.boxes.every(b => Array.isArray(b) && b.length === BOXES.length && b.every((x, i) => x === null || BOXES[i].choices.includes(x)))
+      && Array.isArray(g.extra) && g.extra.length === g.players.length && g.extra.every(n => EXTRAS.includes(n)),
   },
 };
 const isDone = g => !!g.ended || GAMES[g.game].done(g);
@@ -271,6 +326,37 @@ function jokerPage(g) {
     })),
     h('p', { class: 'soft' }, `First to ${goal} wins.`),
     h('div', { class: 'row' }, endButton(g, !best && 'Nobody has a point yet. You can delete the game instead.'), btn('Delete this game', () => deleteGame(g), 'bad'))];
+}
+// One tap on a score saves it.
+function pickScore(title, hint, options, chosen, save) {
+  const body = h('div', {}, h('p', {}, hint), h('div', { class: 'choices' }, options.map(([value, note]) =>
+    h('button', { type: 'button', 'aria-pressed': String(value === chosen), onclick: e => { try { save(value); e.target.closest('dialog').close(); } catch (x) { toast(problem(x)); } } }, String(value), note && h('small', {}, note)))));
+  popup(title, body, chosen == null ? [] : [['Erase score', () => save(null), 'bad']]);
+}
+function yahtzeePage(g) {
+  const names = g.players.map(nameOf), done = isDone(g), turns = turnsDone(g), lead = leaders(g);
+  const even = done || (turns > 0 && g.players.every((_, p) => filled(g, p) === turns));
+  const next = g.players.findIndex((_, p) => filled(g, p) === turns);
+  const row = (label, cells, cls) => h('tr', { class: cls }, h('th', { scope: 'row' }, label), cells);
+  const boxRow = i => row(BOXES[i].name, names.map((n, p) => {
+    const { name, hint, choices, face } = BOXES[i], x = g.boxes[p][i];
+    const note = v => face ? count(v / face, 'die').replace('dies', 'dice') : v === 0 ? 'missed it' : choices.length === 2 && 'got it';
+    return h('td', {}, btn(x === null ? '–' : String(x), () => pickScore(`${n}: ${name}`, hint, choices.map(v => [v, note(v)]), x, v => change(s => { gameIn(s, g.id).boxes[p][i] = v; })),
+      null, { 'aria-label': `${n}, ${name}: ${x ?? 'empty'}`, disabled: done && x === null }));
+  }));
+  const plain = (label, value, cls) => row(label, names.map((_, p) => h('td', {}, String(value(p)))), cls);
+  const head = label => h('tr', { class: 'now' }, h('th', { scope: 'col' }, label), names.map(n => h('th', { scope: 'col' }, n)));
+  const extras = row('Extra Yahtzees', names.map((n, p) => h('td', {}, btn(extraPoints(g, p) ? `+${extraPoints(g, p)}` : '–',
+    () => pickScore(`${n}: extra Yahtzees`, 'How many Yahtzees after the first one? Each is worth 100.', EXTRAS.map(v => [v, v > 0 && `+${v * 100}`]), g.extra[p], v => change(s => { gameIn(s, g.id).extra[p] = v ?? 0; })),
+    null, { 'aria-label': `${n}, extra Yahtzees: ${extraPoints(g, p)}`, disabled: g.boxes[p][YAHTZEE] !== 50 }))));
+  return [h('div', { class: 'row top' }, h('h1', { class: 'grow' }, 'Yahtzee'), rulesButton(g), btn('Back', () => goTo(done ? 'History' : 'Scores'))),
+    done ? winPanel(g, 'Saved in History. Tap any score to fix it.') : h('div', { class: 'panel' }, h('h2', {}, `${names[next]}'s turn`), `Turn ${turns + 1} of ${BOXES.length}. Tap an empty box to score it.`),
+    h('div', { class: 'panel scroll' }, h('table', { class: 'sheet yahtzee' }, h('tbody', {},
+      head('Upper'), upTo(0, UPPER - 1).map(boxRow), plain('Upper total', p => upperSum(g, p), 'soft'), plain('Bonus at 63', p => upperBonus(g, p) ? '+35' : '–', 'soft'),
+      head('Lower'), upTo(UPPER, BOXES.length - 1).map(boxRow), extras),
+      h('tfoot', {}, row('Total', names.map((_, p) => { const first = even && lead.includes(p); return h('td', { class: first && 'lead' }, `${yahtzeeTotal(g, p)}${first ? ' ★' : ''}`); }))))),
+    h('p', { class: 'soft' }, 'Highest total wins. Tap a score to fix it.'),
+    h('div', { class: 'row' }, endButton(g, !even && 'Finish this turn first, so everyone has filled the same number of boxes.'), btn('Delete this game', () => deleteGame(g), 'bad'))];
 }
 function crownsPage(g) {
   const done = isDone(g), now = done ? -1 : currentRound(g), lead = leaders(g);
